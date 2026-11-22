@@ -2752,3 +2752,35 @@ HALLAZGOS FORENSES:
 
 DEUDA / PENDIENTE QUE SIGUE ABIERTA: 1a (Double Ratchet + X3DH) — siguiente foco.
 Optimización de latencia BLE (si aplica post-1c). Reconexión TCP.
+
+── ENTRADA — 2026-11-22 (SEGURIDAD: 1a Bloque 1 — ratchet simétrico + HMAC/HKDF/AES-GCM) ──
+Compilación: BUILD SUCCESSFUL (:core:test 8/8 PASS in 9s + :app:assembleDebug in 41s, 227 tasks, 27 executed).
+Cambio criptográfico: se reemplaza el stub literal de DoubleRatchet (encrypt=identity, decrypt=identity) por un ratchet simétrico funcional sobre chain keys.
+Ejes afectados: Confidencialidad (AES-256-GCM por mensaje con key derivada), Integridad (GCM tag 128 bits), Forward Secrecy intra-chain (HMAC unidireccional), Autenticidad de mensaje (GCM garantiza origen).
+Nivel de verificación alcanzado: Nivel 1 (estático) + Nivel 2 (unit test 8/8). Nivel 3 (logcat [SEC]) pendiente en Bloque 5.
+Vectores de ataque mitigados: replay intra-sesión, tampering de ciphertext, same-plaintext-dos-cifrados-idénticos.
+Deuda restante de seguridad: DH ratchet (Bloque 2), X3DH (Bloque 3), Room persistencia (Bloque 4), wire integration (Bloque 5), firma de SPK en QR (Bloque 3). Hasta Bloque 5 el ratchet NO está activo en producción — el wire sigue usando SessionCipher con clave estática.
+
+QUÉ SE HIZO (Bloque 1 de 5 de la tarea 1a):
+  (1) core/.../crypto/Hmac.kt (nuevo, 20 líneas): HMAC-SHA256 vía JCE. JVM puro.
+  (2) core/.../crypto/Hkdf.kt (nuevo, 35 líneas): HKDF-SHA256 extract-then-expand (RFC 5869).
+  (3) core/.../crypto/AesGcm.kt (nuevo, 35 líneas): AES-256-GCM, IV 12B fresh por llamada, tag 128 bits, wire [IV||ct||tag].
+  (4) core/.../crypto/RatchetMessage.kt (nuevo, 55 líneas): (messageNumber:int32, ciphertext) + serialize "v1:"+base64. Usa kotlin.io.encoding.Base64 de stdlib (sin dependencia Android).
+  (5) core/.../crypto/DoubleRatchet.kt (reescritura, 200 líneas): initialize(sharedSecret, contactId, isInitiator) → root+2 chain keys vía HKDF, cadenas espejadas. encrypt() avanza sendChainKey; decrypt() avanza recvChainKey. MAX_SKIPPED=1000 para out-of-order. Replay (num<recvCount) rechazado. exportState() versión 1 serializa [ver][root][send][recv][sendCount][recvCount][skippedCount][(num||key)*N].
+  (6) core/src/test/.../DoubleRatchetTest.kt (nuevo, 90 líneas): 8 tests JUnit — sameInput_differentCiphertext, roundTrip_sequential(10), bidirectional_alternating, replay_fails, outOfOrder_withinWindow_succeeds, tooFarAhead_fails, exportRestore_continues, differentSharedSecret_fails.
+  (7) core/build.gradle.kts (modificado): + testImplementation("junit:junit:4.13.2"). Sin desugaring.
+
+DECISIÓN TÉCNICA (dir. autonomía, 2026-11-18): sin core-library desugaring. Justificación: activar isCoreLibraryDesugaringEnabled en :core obliga a activarlo en los 8 módulos consumidores (app, crypto, data, events, identity, media, network, transport) — +200KB APK, 8 archivos extra, riesgo por una sola API (java.util.Base64). Alternativa elegida: kotlin.io.encoding.Base64 de stdlib Kotlin (≥1.8), funciona en API 24 sin stubs ni desugaring. Costo: @OptIn(ExperimentalEncodingApi). Beneficio: 2 archivos tocados en vez de 9, cero APK bloat. Si falla en device por la API experimental, plan B es desugaring en los 8 módulos.
+
+DECISIÓN D1–D4 (dir. autonomía, para bloques 2-5): D1=(a) init-sends en primer mensaje, D2=(a) Room ratchet_sessions, D3=(b) wire versionado chat_v2 con legacy coexistente, D4=(a) skipped keys persistidos ventana 1000. Ninguna afecta Bloque 1.
+
+HIPÓTESIS DESCARTADAS (ROL 2): (1) "hay que propagar desugaring a los 8 módulos" — DESCARTADA, se puede evitar con kotlin.io.encoding.Base64. (2) "el stub de DoubleRatchet tiene callers productivos" — DESCARTADA por grep, cero callers fuera del stub. (3) "revertir el gradle para no romper :app es más rápido que cambiar Base64" — DESCARTADA, revertir deja el APK sin desugaring y el código sin compilar; el cambio de Base64 es 1 archivo.
+
+VERIFICADO EN: compilación (:core:test 8/8 PASS, :app:assembleDebug BUILD SUCCESSFUL). Device NO verificable — el ratchet aún no está cableado al wire (Bloque 5).
+
+COMPATIBILIDAD CONSIDERADA (R21): Android 11 (API 30) + Android 16 (API 36). minSdk=24 en :core. Cero dependencias nuevas en runtime (Hmac/Hkdf/AesGcm son JDK puro, RatchetMessage stdlib Kotlin). APK sin cambio de tamaño medible. Wire format v1 (aún no wire) — backward compat por prefijo de versión.
+
+SUGERENCIAS PROACTIVAS OFRECIDAS (R20, sin implementar aún): (1) reemplazar SHA-256 directo de CryptoEngine.deriveSharedSecret por Hkdf (RFC 5869: ECDH output no es uniforme). ~5 líneas. (2) Hmac/Hkdf/AesGcm como public en vez de internal, para reutilizar desde :crypto en Bloque 5. (3) test de vectores RFC 5869 en Hkdf (los tests actuales verifican comportamiento, no RFC vectors).
+
+DEUDA / PENDIENTE QUE SIGUE ABIERTA: Bloques 2-5 de 1a. 1c (ACK real) verificado en device pero no cerrado formalmente per Anexo A.4. 1d/1e. Contradicción R13: la entrada de 2026-11-18 dice "SessionCipher.kt (app layer)" pero el archivo vive en :crypto — fuente de verdad es el disco. Tag cierre-iter-73 apunta a ad281e4a, no a HEAD 68de85b9.
+──────────────────────────────
