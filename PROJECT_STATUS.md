@@ -2784,3 +2784,79 @@ SUGERENCIAS PROACTIVAS OFRECIDAS (R20, sin implementar aún): (1) reemplazar SHA
 
 DEUDA / PENDIENTE QUE SIGUE ABIERTA: Bloques 2-5 de 1a. 1c (ACK real) verificado en device pero no cerrado formalmente per Anexo A.4. 1d/1e. Contradicción R13: la entrada de 2026-11-18 dice "SessionCipher.kt (app layer)" pero el archivo vive en :crypto — fuente de verdad es el disco. Tag cierre-iter-73 apunta a ad281e4a, no a HEAD 68de85b9.
 ──────────────────────────────
+
+── ENTRADA — 2026-11-26 (SEGURIDAD: 1a Bloque 2 — DH ratchet) ──
+Compilación: BUILD SUCCESSFUL (:core:test 14/14 PASS + :app:assembleDebug OK).
+HEAD previo: 037307d5 (tag cierre-sesion-12). HEAD de esta entrada: el commit de esta entrada.
+
+QUÉ SE HIZO (Bloque 2 de 5 de la tarea 1a):
+  (1) core/.../crypto/DhKeyPair.kt (nuevo, ~51 líneas): JCE-only EC P-256 helpers.
+      generate / fromEncoded / dh / publicToBytes / bytesToPublic. Sin android.util.Base64,
+      sin CryptoEngine — :core no depende de :crypto (R6).
+  (2) core/.../crypto/RatchetMessage.kt (reescrito, ~106 líneas): wire v2 con DH header.
+      Formato: "v2:"+base64([dhLen:2][dhPub][pn:4][n:4][ct]). v1 sigue parseable para
+      compat con persistencia de Bloque 1 (parseV1). Emisión nueva siempre v2.
+  (3) core/.../crypto/DoubleRatchet.kt (reescrito, ~296 líneas): DH ratchet Signal-style.
+      initialize: dos chains simétricas (send/recv espejadas) como en Bloque 1.
+      encrypt: agrega dhPublic + previousSendCount al header v2.
+      decrypt: bootstrap en primer mensaje (adopta DH pub, NO rota chains);
+        dhRatchet al detectar DH nuevo.
+      rotateDh: rotación explícita del par DH (lazy, no en dhRatchet).
+      dhRatchet: deriva nueva recvChain desde KDF_RK(root, DH(ourDH, theirDH)),
+        NO rota dhKeyPair, NO deriva sendChain, resetea recvCount.
+      KDF_RK: HKDF-SHA256(salt=root, ikm=DH_out, info="MALLA-1a-ratchet", 64)
+        → 32 root + 32 chain. Un solo INFO, sin distinción send/recv.
+      exportState / restoreState: STATE_VERSION=2 con dhPriv/dhPub/remoteDh/skippedKeys.
+  (4) core/src/test/.../DoubleRatchetTest.kt (extendido, 8 → 14 tests):
+      los 8 de Bloque 1 + 6 nuevos de DH:
+      rotateDh_singleSide_bothSidesDecrypt, bidirectionalDHRatchet_multipleRounds,
+      outOfOrderAcrossDhRatchet_withinWindow, replayAfterDhRatchet_oldChain_fails,
+      exportRestore_afterDhRatchet_continues, dhRatchet_skipsOldChainKeysCorrectly.
+
+DECISIÓN TÉCNICA: rotación DH lazy (Signal canónico). dhRatchet en el receptor deriva
+solo recvChain; NO avanza rootKey dos veces; NO rota el par DH local. Si lo hiciera,
+la sesión divergiría en la segunda rotación cruzada (bug detectado por
+bidirectionalDHRatchet_multipleRounds). Signal original hace exactamente esto.
+Bootstrap sin prekeys no es canónico Signal: el primer DH ratchet real lo dispara
+rotateDh() explícito, no el primer mensaje. X3DH (Bloque 3) lo reemplaza porque el
+prekey bundle traerá el DH pub remoto desde el inicio.
+
+BUGS CORREGIDOS DURANTE EL BLOQUE (antes de commit):
+  1. skipMessageKeys lanzaba IllegalArgumentException (require) cuando el test de
+     Bloque 1 esperaba IllegalStateException. Fix: throw explícito.
+  2. restoreState rechazaba estados con skippedCount==0 (require remaining>=2 era
+     incorrecto cuando no había más bytes). Fix: require solo si count>0.
+  3. dhRatchet rotaba dhKeyPair y derivaba sendChain en el receptor, causando
+     divergencia de rootKey entre peers en la segunda rotación. Fix: dhRatchet solo
+     deriva recvChain; rotación del par DH es responsabilidad de rotateDh.
+
+HIPÓTESIS DESCARTADAS (ROL 2):
+  (1) "el test de una sola rotación (rotateDh_singleSide) atrapa todos los bugs de
+      rotación" — DESCARTADA. El bug de doble avance de rootKey solo se manifiesta en
+      la segunda rotación cruzada. Los tests multi-round son la categoría con mejor
+      costo-beneficio para protocolos de ratchet.
+  (2) "require() vs throw IllegalStateException son intercambiables en skipMessageKeys" —
+      DESCARTADA. El test de Bloque 1 verifica el tipo de excepción, no solo que falle.
+
+VERIFICADO EN: compilación (:core:test 14/14 PASS, :app:assembleDebug OK). Device NO
+verificable — el DH ratchet aún no está cableado al wire (Bloque 5).
+
+COMPATIBILIDAD CONSIDERADA (R21): Android 11 (API 30) + Android 16 (API 36). minSdk=24
+en :core. P-256 vía JCE puro (java.security) — soportado desde API 1. Sin dependencias
+nuevas. Sin desugaring. APK sin cambio medible.
+
+SUGERENCIAS PROACTIVAS OFRECIDAS (R20, sin implementar):
+  (1) Agregar consumedDhSet en estado para detectar replay de DH public ya consumido —
+      cierra la "known limitation" del KDoc, ~30 líneas + tests.
+  (2) Migrar KDF_RK a HKDF-SHA512 (Signal recomienda SHA-512 para root key en producción;
+      SHA-256 es suficiente pero SHA-512 es el default canónico).
+  (3) Extraer el wire v2 a un test de interop con un cliente Signal de referencia, una
+      vez cableado en Bloque 5.
+
+DEUDA / PENDIENTE QUE SIGUE ABIERTA: Bloques 3-5 de 1a (X3DH, Room, wire). 1c no cerrado
+formalmente per Anexo A.4. 1d/1e (store-and-forward multi-hop) sin implementar —
+MessageBridge tiene scaffolding muerto (scheduleForward sin callers, loop cada 50ms sobre
+cola vacía) y PulsoScreen muestra datos mock. Tag cierre-iter-73 sigue apuntando a
+ad281e4a con 9 commits posteriores de la misma iter (deuda de trazabilidad conocida, no
+bloqueante).
+──────────────────────────────
