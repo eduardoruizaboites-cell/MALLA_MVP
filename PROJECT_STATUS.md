@@ -3048,3 +3048,78 @@ migración Room, sin cambios de permisos. Solo código de UI eliminado.
 
 VERIFICADO EN: solo compilación (:app:assembleDebug BUILD SUCCESSFUL). Sin device
 verification posible (no cambia comportamiento de usuario — solo elimina un tab).
+
+── ENTRADA — 2026-11-29 (DATA: D9 — eliminar fallbackToDestructiveMigration + catch destructivo + registrar MIGRATION_1_2) ──
+Compilación: BUILD SUCCESSFUL (:app:assembleDebug). Sin cambios de schema (solo builders).
+HEAD previo: f964d1b9 (chore(ui): eliminar PulsoScreen placeholder D8).
+
+DECISIÓN D9 — SEGURIDAD DE DATOS:
+El proyecto tenía 3 mecanismos destructivos silenciosos en AppDatabase.kt:
+  1. .fallbackToDestructiveMigration() en ambos builders (líneas 128 y 145 originales).
+     Si cualquier migración fallaba, Room borraba la DB completa sin excepción.
+  2. catch destructivo (líneas 132-152 originales) que en CUALQUIER excepción al
+     construir la DB hacía dbFile.delete() + borrado de archivos auxiliares
+     (malla_database-shm, -wal, -journal) y reintentaba. Si el retry fallaba también,
+     retornaba null. En todos los casos, el usuario perdía todos sus datos.
+  3. MIGRATION_1_2 existía en data/Migration_1_2.kt pero NUNCA estaba registrada
+     en addMigrations(). Usuarios con DB en v1 → fallback destructivo → DB borrada.
+
+QUÉ SE HIZO:
+- R1+R2: registrar MIGRATION_1_2 en ambos builders (antes de MIGRATION_13_14).
+- R3+R4: eliminar .fallbackToDestructiveMigration() de ambos builders.
+- R5: reemplazar el catch destructivo completo por un catch que solo loguea y
+  retorna null. Sin borrado de archivos, sin retry.
+
+COMPORTAMIENTO NUEVO (contrato explícito):
+- Si la DB se construye OK (99.99% de los casos): comportamiento idéntico al previo.
+- Si la DB falla al construirse:
+  - ANTES: DB borrada + retry + posible pérdida total de datos.
+  - AHORA: log de error + null + los call sites que manejan null degradan
+    funcionalidad con mensaje al usuario (Injector: "Base de datos no disponible.
+    Funcionamiento limitado."). Los call sites que NO manejan null (6 identificados:
+    ConversationsViewModel:16, CacheCleanerWorker:16, MainActivity:272,
+    ConversationsScreen:60, ContactsScreen:38, ContactProfileScreen:44) van a
+    crashear con NPE — CRASH VISIBLE en lugar de pérdida silenciosa. Ese es el
+    comportamiento correcto: el usuario puede reportar, el equipo puede diagnosticar,
+    los datos están recuperables en el archivo.
+
+JUSTIFICACIÓN CRÍTICA PARA B4:
+Cuando B4 persista sesiones X3DH en Room (ratchet_sessions), perder las claves del
+ratchet es IRREVERSIBLE. Forward secrecy retroactiva no se puede reconstruir:
+si el usuario tenía 50 mensajes cifrados con ratchet y las claves se borran, esos
+50 mensajes quedan indescifrables para siempre. Un fallback destructivo en un
+proyecto de mensajería cifrada es inaceptable. D9 se aplica AHORA, antes de B4,
+cuando el costo es cero (no hay usuarios reales más allá de Eduardo, no hay
+sesiones persistidas aún).
+
+DEUDA ABIERTA (aceptada):
+(a) Migraciones 2_3 a 12_13 NO existen. Solo hay 1_2 y 13_14 a 17_18.
+    Usuarios con DB entre v2 y v12 no van a poder migrar → crash visible con
+    IllegalStateException de Room ("Cannot find migration from X to 19" cuando
+    agreguemos 18_19 en B4). Aceptable: no hay usuarios reales con esas versiones,
+    todo el desarrollo empezó en v13. Si en el futuro aparecen, se escriben las
+    migraciones faltantes. Documentado para no olvidar.
+(b) 6 call sites NO manejan null de getInstance(). Solo crashean en caso de
+    fallo real de construcción (raro). Mejorar el manejo de null en esos casos
+    es deuda para una sesión de housekeeping — no bloquea B4.
+(c) El archivo AppDatabase.kt tiene 2 builders casi idénticos (el try + el catch
+    retry). Después de D9, el segundo builder es código muerto (el catch ya no
+    hace retry). Limpiar es deuda cosmética para housekeeping.
+
+CORRECCIÓN A ENTRADA PREVIA (D8, 2026-11-29):
+La entrada de D8 afirma que connectToPeerAndCreateConversation en MainActivity.kt
+"queda huérfana (0 call sites tras eliminar onConnectToPeer)". Es INCORRECTO:
+tiene call site activo en MainActivity.kt:616 (flujo QR scanner). La afirmación
+previa fue un error mío por inferir consumidor único sin verificar. Corregido acá
+para que la bitácora no quede con dato falso. SmsFallbackSwitch.kt SÍ queda
+huérfano (0 consumidores tras borrar PulsoScreen) — esa parte era correcta.
+
+VERIFICADO EN: solo compilación (:app:assembleDebug BUILD SUCCESSFUL). Sin device
+verification posible — el cambio solo afecta el path de fallo de construcción de
+DB, que no se puede forzar fácilmente en device sin instrumentación. La lógica es
+demostrable por inspección: grep confirma 0 fallbackToDestructiveMigration, 0
+dbFile.delete, 2 MIGRATION_1_2 registradas.
+
+COMPATIBILIDAD CONSIDERADA (R21): Android 11 + Android 16. Sin cambios de wire,
+sin cambios de schema, sin migración nueva. Solo se cambia el manejo de error
+del builder de Room.
