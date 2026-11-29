@@ -654,11 +654,6 @@ class MainActivity : FragmentActivity() {
                                     onChatSettingsClick = { showChatSettings = true },
                                     onProfileClicked = { contactName -> selectedContact = contactName },
                                     onNavigateToQrScanner = { showQrScanner = true },
-                                    onConnectToPeer = { ip ->
-                                        connectToPeerAndCreateConversation(ip) { convId ->
-                                            currentConversationId = convId
-                                        }
-                                    },
                                     isVisibleInBle = isVisibleInBleState,
                                     onVisibilityToggle = { newValue ->
                                         isVisibleInBleState = newValue
@@ -873,7 +868,6 @@ fun MainApp(
     onChatSettingsClick: () -> Unit = {},
     onProfileClicked: (String) -> Unit,
     onNavigateToQrScanner: () -> Unit,
-    onConnectToPeer: (String) -> Unit,
     db: AppDatabase?,
     isVisibleInBle: Boolean = true,
     onVisibilityToggle: (Boolean) -> Unit = {}
@@ -912,7 +906,7 @@ fun MainApp(
         return
     }
     var showContacts by remember { mutableStateOf(false) }
-    val onProfileClick = { selectedTab = 2 }
+    val onProfileClick = { selectedTab = 1 }
     if (showContacts) {
         ContactsScreen(onBack = { showContacts = false })
         return
@@ -951,19 +945,6 @@ fun MainApp(
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Filled.WifiTethering, "Pulso") },
-                    label = { Text("Pulso") },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = Color(0xFF4CE6FF),
-                        unselectedIconColor = Color.Gray,
-                        selectedTextColor = Color(0xFF4CE6FF),
-                        unselectedTextColor = Color.Gray,
-                        indicatorColor = Color.Transparent
-                    )
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
                     icon = { Icon(Icons.Filled.Person, "Perfil") },
                     label = { Text("Perfil") },
                     colors = NavigationBarItemDefaults.colors(
@@ -989,11 +970,7 @@ fun MainApp(
                     onProfileClicked = onProfileClicked,
                     onNavigateToQrScanner = onNavigateToQrScanner
                 )
-                1 -> PulsoScreen(
-                    onNavigateToQrScanner = onNavigateToQrScanner,
-                    onConnectToPeer = onConnectToPeer
-                )
-                2 -> PerfilScreen(onVerifyClick = onVerifyClick)
+                1 -> PerfilScreen(onVerifyClick = onVerifyClick)
             }
         }
     }

@@ -2967,3 +2967,84 @@ DEUDA / PENDIENTE QUE SIGUE ABIERTA:
 (g) Sin verificación en device posible para B3 (no cableado al wire, correcto).
 (h) Tag cierre-iter-73 sigue en ad281e4a con 9 commits posteriores — deuda de
     trazabilidad conocida, no bloqueante.
+
+── ENTRADA — 2026-11-29 (UI: eliminar PulsoScreen placeholder — D8 + visión v2) ──
+Compilación: BUILD SUCCESSFUL (:app:assembleDebug). Sin cambios a :core, :identity, wire.
+HEAD previo: d69a120c (tag cierre-bloque3-1a).
+
+QUÉ SE HIZO:
+Eliminación de app/src/main/java/com/malla/mvp/ui/screen/PulsoScreen.kt (471 líneas) y sus
+referencias en MainActivity.kt:
+- case 1 -> PulsoScreen(...) eliminado del when(selectedTab)
+- NavigationBarItem de "Pulso" (Icons.Filled.WifiTethering) eliminado
+- case 2 -> PerfilScreen renombrado a case 1 (solo quedan 2 tabs: Chats, Perfil)
+- onConnectToPeer parámetro removido de MainApp(...) — solo lo consumía PulsoScreen
+- onConnectToPeer = { ip -> ... } inline removido del call site
+- onProfileClick, selected == 2, onClick = 2 → 1 (remapeo por índice de tab)
+Conservado: SmsFallbackSwitch.kt (solo lo usaba PulsoScreen, se preserva para v2),
+connectToPeerAndCreateConversation (función de conexión por IP, sin consumidores hoy,
+se preserva para v2).
+
+MOTIVO (decisión D8):
+PulsoScreen mostraba datos 100% mock ("148 msgs relay", nodos "JT"/"AP" inventados).
+Una pantalla que promete ser carta de presentación pública de la red y miente al usuario
+destruye la credibilidad de todo lo demás (que sí es real). Los datos falsos no construyen
+confianza: la rompen cuando un tester técnico mira dos veces.
+
+VISIÓN PULSOSCREEN v2 (preservada — reconstruir con datos reales):
+Objetivo: globo terráqueo cyberpunk con puntos cian que representan densidad de usuarios
+MALLA por región. Al hacer zoom, el usuario ve qué tan densa es la red en su ciudad/país.
+Tres propósitos declarados por Eduardo (Sesión 14):
+  1. Confianza pública: "mirá, la red en tu ciudad está densa, podés usar MALLA si hay
+     un terremoto/desastre".
+  2. Métricas para inversores: "mirá cuántos usuarios activos hay en tiempo real, esta
+     red es real, esta plataforma es real".
+  3. Carta de presentación del ecosistema MALLA: MALLA es la base sobre la que se
+     construirán otras apps (los nodos son el activo compartido).
+
+REQUISITOS DE DISEÑO PULSOSCREEN v2:
+- Densidad agregada por celda H3, NO usuarios individuales. Privacidad: mostrar "esta
+  zona tiene N usuarios", nunca "hay alguien en esta cuadra". H3 da la granularidad
+  hexagonal estándar (~1 km² por celda).
+- Scope hoy: solo usuarios MALLA (red de mensajería). Cuando existan otras apps, se
+  puede agregar selector "todas las apps / solo MALLA".
+- Datos reales de agregación del servidor (1e), no mock.
+- Zoom geográfico por región.
+- Actualización periódica (no tiempo real puro, para no cargar el servidor).
+
+DEPENDENCIAS DE PULSOSCREEN v2 (timeline honesto — Sesión 23-26):
+- 1d/1e (store-and-forward multi-hop + servidor): Sesión 17-22
+- H3 en build.gradle.kts (NO está hoy): Sesión 20-22
+- Agregación por celda H3: Sesión 22-23
+- Servidor de agregación (métricas por región): Sesión 22-25
+- PulsoScreen v2 UI (globo cyberpunk): Sesión 23-26
+Estimación previa de "Sesión 17-20" era optimista. Sin H3 no hay agregación por región.
+Se corrige: la pantalla correcta es proyecto de 3-4 meses de sesiones regulares, no de
+3 semanas. Mejor lejos y real que cerca y falsa.
+
+PRINCIPIO ARQUITECTÓNICO NUEVO — CROSS-APP PRIVACY (directiva de producto, Sesión 14):
+Las apps que se construyan sobre MALLA NO pueden ver mensajes ni contenido de otras apps,
+aunque compartan nodos de la red. Cada app mantiene su propio espacio criptográfico
+aislado. Esto es requisito de diseño de 1d/1e desde el día 1, no afterthought:
+  - El protocolo de nodos debe ser app-agnóstico.
+  - El aislamiento criptográfico entre apps debe ser estructural, no de política.
+  - Los usuarios de la app A no pueden inferir contenido de la app B por tráfico en
+    los mismos nodos.
+Condiciona el diseño del wire chat_v2 (B5) y del protocolo de nodos (1d) y del servidor
+de agregación (1e).
+
+ARCHIVO BORRADO: app/src/main/java/com/malla/mvp/ui/screen/PulsoScreen.kt (471 líneas,
+25.5 KB, mtime Sep 5 2026).
+
+DEUDA NUEVA ABIERTA:
+(a) SmsFallbackSwitch.kt queda huérfano (0 consumidores). Se conserva para v2.
+(b) connectToPeerAndCreateConversation en MainActivity.kt queda huérfano (0 call sites
+    tras eliminar onConnectToPeer). Se conserva para v2.
+(c) onNavigateToQrScanner ya era huérfano en PulsoScreen desde antes de esta sesión;
+    ahora se confirma y elimina con el archivo.
+
+COMPATIBILIDAD CONSIDERADA (R21): Android 11 + Android 16. Sin cambios de wire, sin
+migración Room, sin cambios de permisos. Solo código de UI eliminado.
+
+VERIFICADO EN: solo compilación (:app:assembleDebug BUILD SUCCESSFUL). Sin device
+verification posible (no cambia comportamiento de usuario — solo elimina un tab).
