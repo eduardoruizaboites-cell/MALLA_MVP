@@ -2860,3 +2860,110 @@ cola vacía) y PulsoScreen muestra datos mock. Tag cierre-iter-73 sigue apuntand
 ad281e4a con 9 commits posteriores de la misma iter (deuda de trazabilidad conocida, no
 bloqueante).
 ──────────────────────────────
+
+── ENTRADA — 2026-11-29 (SEGURIDAD: 1a Bloque 3 — X3DH split identity + SPK/OPK generators) ──
+Compilación: BUILD SUCCESSFUL (:core:test 18/18 X3DH + 14/14 DR por variant = 64 ejecuciones, 0 failures; :app:assembleDebug OK).
+HEAD previo: b3f05e79 (tag cierre-bloque2-1a). HEAD del commit de código B3: cb99c09e3e706572a483b80e0f92ea6d7cc0455a
+
+QUÉ SE HIZO (Bloque 3 de 5 de la tarea 1a — X3DH handshake):
+Decisión arquitectónica central: "split identity". La IK existente (malla_identity) fue
+creada con PURPOSE_SIGN or PURPOSE_VERIFY y NO puede hacer ECDH en Android Keystore. Se
+agrega por diseño una segunda clave DH (IK_dh) firmada por la IK_sign (ikDhSig), preservando
+MITM protection sin romper identidades ni user_ids existentes.
+
+Archivos nuevos en core/src/main/java/com/malla/mvp/core/crypto/x3dh/:
+(1) X3dhResult.kt — sealed types X3dhResult (responder) + X3dhInitiatorResult (initiator)
+    + X3dhError + BundleVerificationError + LocalDhIdentity.
+(2) PrekeyBundle.kt — bundle publicado (ikSignPub, ikDhPub, ikDhSig, spk*, opk*).
+    serialize/deserialize versionado v1 con length-prefix.
+(3) X3dhInitiationMessage.kt — mensaje Alice→Bob (ekPub, ikDhPub, ikDhSig, spkId, opkId?).
+    serialize/deserialize versionado v1.
+(4) SignedPrekey.kt — data classes SignedPrekey, OneTimePrekey, LocalKeyPair.
+(5) BundleVerifier.kt — verify(bundle, expectedIkSignPub?) + verifyIkDhSignature(...).
+    SHA256withECDSA sobre P-256 vía JCE puro. Verifica ikDhSig y spkSig.
+(6) X3dh.kt — object con initiator() y responder(). Fórmula:
+      DH1 = DH(IK_dh_A, SPK_B)
+      DH2 = DH(EK_A,    IK_dh_B)
+      DH3 = DH(EK_A,    SPK_B)
+      DH4 = DH(EK_A,    OPK_B)  [opcional]
+      SK = HKDF(DH1||DH2||DH3||DH4, info="MALLA-X3DH-v1", 32)
+(7) SignedPrekeyGenerator.kt — genera SPK + firma con signingPriv. Reusa DhKeyPair.
+(8) OneTimePrekeyGenerator.kt — pool de OPKs con UUID v4.
+
+Archivo de tests (nuevo):
+(9) X3dhTest.kt — 18 tests totales (14 base + 4 nuevos de generadores). Cubren:
+    round-trip con/sin OPK, forward secrecy entre dos initiations, SPK equivocada →
+    SK distinta, tampering de ikDhSig y spkSig, bundle/message serialize-deserialize,
+    truncated, opkId/opkPub mismatch, wrongExpectedIkSignPub, generators end-to-end.
+
+DECISIONES TÉCNICAS (dir. autonomía, 2026-11-18):
+D1 (init-sends): fija desde B1. No afecta B3.
+D2 (Room ratchet_sessions): B4. B3 no persiste nada — todo en memoria.
+D3 (wire chat_v2): B5. B3 no toca wire.
+D4 (skipped keys ventana 1000): B4. No afecta B3.
+D5 NUEVA — split identity (IK_sign + IK_dh firmada): documentada arriba.
+D6 NUEVA — INFO_X3DH = "MALLA-X3DH-v1" fija: cambiarla post-B5 rompería wire.
+
+Decisión de scope corregida (documentada honestamente):
+El plan original de B3.3 era modificar IdentityManager.kt con PURPOSE_AGREE_KEY. Detectado
+durante la sesión: PURPOSE_AGREE_KEY requiere API 31+ (Android 12). El device de prueba
+Xiaomi Redmi Note 9S corre Android 11 (API 30) → fallaría en runtime. En lugar de dual-path
+complejo (A) o JCE-wrapped (B), se difiere la persistencia de IK_dh a B4 (Room + decisión
+de hardware-backing en API 31+). B3 queda 100% en :core. Cero cambios a :identity, :app,
+identidades o user_ids.
+
+HIPÓTESIS DESCARTADAS (ROL 2):
+(1) "La IK actual (malla_identity) puede hacer ECDH" — DESCARTADA por lectura de
+    KeystoreManager.kt y IdentityManager.kt: PURPOSE_SIGN or PURPOSE_VERIFY, sin
+    PURPOSE_AGREE_KEY. KeyAgreement.init() fallaría en runtime.
+(2) "Regenerar malla_identity con AGREE_KEY" — DESCARTADA: rompe user_ids de todos los
+    contactos existentes, agrava RC7 masivamente.
+(3) "Usar KeystoreManager como fuente de IK en lugar de IdentityManager" — DESCARTADA:
+    grep confirma cero callers en producción; IdentityManager es el path real. Además
+    ambos compiten por el mismo alias malla_identity (bug latente preexistente,
+    ahora documentado en deuda).
+(4) "Mover IK fuera de Keystore a JCE puro en prefs cifradas" — DESCARTADA: downgrade
+    de seguridad, privada extraíble si el device está comprometido.
+(5) "X3DH sin IK en DH (solo DH3+DH4, 'triple DH sin IK')" — DESCARTADA: pierde
+    autenticación de identidad, MITM posible si el atacante intercepta el bundle.
+(6) "Esperar a que Android soporte XEdDSA" — DESCARTADA: no está en roadmap.
+(7) "PURPOSE_AGREE_KEY funciona en API 30" — DESCARTADA: agregado en API 31.
+
+VERIFICADO EN:
+- :core:test → 18/18 X3dhTest PASS + 14/14 DoubleRatchetTest PASS × 2 variants =
+  64 ejecuciones, 0 failures, 0 errors (evidencia XML Gradle).
+- :core:compileDebugKotlin → BUILD SUCCESSFUL.
+- :app:assembleDebug → BUILD SUCCESSFUL in 43s (2 warnings preexistentes de
+  MeshChatService, delicate API).
+- Device NO verificable: B3 no está cableado al wire (eso es B5). El handshake X3DH
+  aún no corre en producción. FS en device sigue = 0% hasta B5.
+
+COMPATIBILIDAD CONSIDERADA (R21):
+Android 11 (API 30) + Android 16 (API 36). P-256 y SHA256withECDSA vía JCE estándar,
+soportado desde API 1. Sin desugaring. Sin dependencias nuevas. Wire format v1 (X3DH) y
+v2 (DoubleRatchet B2) conviven por prefijo. :core sin cambios de tamaño medible en APK
+(el código B3 no está linkeado desde :app aún).
+
+SUGERENCIAS PROACTIVAS OFRECIDAS (R20, sin implementar):
+(1) X3dh.generatePrekeyBundle(ikDhPub, ikDhSig, spk, opk?) en B4 — unifica el armado
+    del bundle, evita que :app/B5 lo construya a mano.
+(2) tools/verify-tests.sh en repo — check automático de conteo XML, cierra R14 con
+    evidencia explícita en una línea.
+(3) compileCheck task en :core/build.gradle.kts — compila debug+release en un solo
+    comando, evita confusión compileKotlin vs compileDebugKotlin.
+(4) Consolidar KeystoreManager ↔ IdentityManager (alias compartido malla_identity con
+    specs incompatibles: bomba de tiempo si alguien llama a KeystoreManager primero).
+(5) Limpieza de 5 stashes históricos (feature/chat-yo, KSP, codespace nuevo, etc.).
+
+DEUDA / PENDIENTE QUE SIGUE ABIERTA:
+(a) Bloques 4-5 de 1a: Room ratchet_sessions (B4) + wire chat_v2 (B5).
+(b) IK_dh persistencia: decisión dual-path API<31 / API 31+ AGREE_KEY, en B4.
+(c) 1c (ACK real → DB) verificado en device pero no cerrado formalmente per Anexo A.4.
+(d) 1d/1e store-and-forward multi-hop (MessageBridge con scaffolding muerto,
+    PulsoScreen con datos mock).
+(e) RC6 BLE sin TCP, RC7 userId huérfano, resto de deuda iter 68/68b sin cambios.
+(f) Alias malla_identity compartido entre KeystoreManager e IdentityManager con specs
+    incompatibles — riesgo latente detectado en esta sesión.
+(g) Sin verificación en device posible para B3 (no cableado al wire, correcto).
+(h) Tag cierre-iter-73 sigue en ad281e4a con 9 commits posteriores — deuda de
+    trazabilidad conocida, no bloqueante.
