@@ -124,29 +124,14 @@ abstract class AppDatabase : RoomDatabase() {
                             AppDatabase::class.java,
                             "malla_database"
                         )
-                            .addMigrations(MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18)
-                            .fallbackToDestructiveMigration()
+                            .addMigrations(MIGRATION_1_2, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18)
                             .addCallback(CALLBACK)
                             .build()
                             .also { INSTANCE = it }
                     } catch (e: Exception) {
-                        Log.e("AppDatabase", "Error al crear BD, eliminando y reintentando...", e)
-                        val dbFile = context.getDatabasePath("malla_database")
-                        if (dbFile.exists()) {
-                            dbFile.delete()
-                            dbFile.parentFile?.listFiles()?.filter { it.name.startsWith("malla_database") }?.forEach { it.delete() }
-                        }
-                        val instance = Room.databaseBuilder(
-                            context.applicationContext,
-                            AppDatabase::class.java,
-                            "malla_database"
-                        )
-                            .addMigrations(MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18)
-                            .fallbackToDestructiveMigration()
-                            .addCallback(CALLBACK)
-                            .build()
-                        INSTANCE = instance
-                        instance
+                        // D9: NO se borra el archivo de DB en caso de fallo.
+                        Log.e("AppDatabase", "Error al crear BD. NO se borra el archivo (D9).", e)
+                        null
                     }
                 }
             } catch (e: Exception) {

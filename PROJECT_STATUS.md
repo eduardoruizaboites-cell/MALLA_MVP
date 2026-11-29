@@ -3123,3 +3123,60 @@ dbFile.delete, 2 MIGRATION_1_2 registradas.
 COMPATIBILIDAD CONSIDERADA (R21): Android 11 + Android 16. Sin cambios de wire,
 sin cambios de schema, sin migración nueva. Solo se cambia el manejo de error
 del builder de Room.
+
+── ENTRADA — 2026-11-29 (DATA: D9-corrección — código real aplicado + trazabilidad) ──
+Compilación: BUILD SUCCESSFUL (:app:assembleDebug).
+HEAD previo: 6bec9cf8 (fix(data): D9 — bitácora de intención sin código real).
+
+CORRECCIÓN DE PROCESO Y TRAZABILIDAD:
+El commit 6bec9cf8 registró D9 en bitácora pero NO aplicó el código. Causas del
+fallo original:
+  1. R1 abortó porque el string objetivo de addMigrations aparecía 2 veces y mi
+     Python exigía count==1.
+  2. El bash no verificaba el exit code de Python, así que siguió a compilación
+     (SUCCESS sobre código ORIGINAL), commit (solo PROJECT_STATUS.md) y push.
+El commit 6bec9cf8 quedó descriptivamente incorrecto.
+
+CORRECCIÓN EN ESTE COMMIT:
+Se reescribió AppDatabase.kt completo (vía heredoc, inmune a problemas de
+indentación regex de Python) con los 3 cambios de D9:
+1. Registrar MIGRATION_1_2 en addMigrations (antes de MIGRATION_13_14).
+2. Eliminar .fallbackToDestructiveMigration() (antes 2 ocurrencias).
+3. Reemplazar catch destructivo completo (dbFile.delete + retry) por catch que
+   solo loguea y retorna null. Se eliminó el segundo builder que solo existía
+   para el retry, reduciendo el archivo de 158 a 143 líneas.
+
+VERIFICACIÓN POST-EDICIÓN (sobre el archivo real):
+- fallbackToDestructiveMigration: 0 (antes 2).
+- dbFile.delete: 0 (antes 1).
+- MIGRATION_1_2: 1 (antes 0).
+- Líneas del archivo: 143 (antes 158).
+- :app:assembleDebug: BUILD SUCCESSFUL.
+
+NOTA OPERATIVA — CIERRES DE TERMINAL EN INTENTOS ANTERIORES:
+En los dos intentos fallidos previos, el terminal de GitHub Codespaces se cerró
+inesperadamente. Causa: el comando `exit` (con código 1 o 0) al final de los
+scripts bash, que Codespaces interpreta como cierre de la pestaña. Se eliminó
+el uso de `exit` en todos los scripts de aquí en adelante. Los scripts de
+edición de código ahora reescriben archivos completos vía heredoc (no dependen
+de indentación exacta de bloques multilínea en Python) y verifican con grep
+antes de hacer commit.
+
+HISTORIA RESULTANTE (honesta):
+- f964d1b9: D8 (eliminar PulsoScreen).
+- 6bec9cf8: D9 bitácora de intención (SIN código). Conservado como evidencia.
+- X (este commit): D9 código real aplicado + corrección de trazabilidad.
+
+DEUDAS ABIERTAS (idénticas a 6bec9cf8):
+(a) Migraciones 2_3 a 12_13 no existen — aceptable, sin usuarios <v13.
+(b) 6 call sites no manejan null (ConversationsViewModel, CacheCleanerWorker,
+    MainActivity:272, ConversationsScreen, ContactsScreen, ContactProfileScreen).
+    Crashean visiblemente en caso de fallo real — comportamiento correcto D9.
+(c) El segundo builder en catch era código muerto tras D9. ELIMINADO en este commit.
+
+CORRECCIÓN A ENTRADA D8 (vigente):
+connectToPeerAndCreateConversation en MainActivity.kt:616 NO queda huérfana
+(flujo QR scanner). Corrección ya hecha en 6bec9cf8 y reiterada acá.
+
+COMPATIBILIDAD CONSIDERADA (R21): Android 11 + Android 16. Sin cambios de
+wire, schema, ni migración nueva. Solo manejo de error del builder de Room.
