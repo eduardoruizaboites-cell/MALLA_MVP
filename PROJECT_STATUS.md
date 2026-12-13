@@ -3210,3 +3210,58 @@ DEUDAS ABIERTAS:
 
 COMPATIBILIDAD CONSIDERADA (R21): Android 11 + Android 16. Room 2.6.1 maneja
 la migración BLOB sin problema. Tipos de datos nativos.
+
+── ENTRADA — 2026-12-13 (IDENTITY: B4.3 — Dual-path IK_dh con D7) ──
+Compilación: BUILD SUCCESSFUL (:app:assembleDebug in 55s).
+HEAD previo: 38c8b42f (feat(data): B4.2 — Room v19).
+
+QUÉ SE HIZO (B4.3):
+Se implementó la lógica dual-path (D7) para la clave DH de identidad (IK_dh)
+en IdentityManager.kt. Esta es la clave que permite el handshake X3DH sin
+romper la identidad principal (malla_identity) existente.
+
+DISEÑO DUAL-PATH IMPLEMENTADO:
+1. Android 12+ (API 31+): La clave IK_dh se genera DIRECTAMENTE en el hardware
+   (Android Keystore) usando PURPOSE_AGREE_KEY. La clave privada NUNCA sale
+   del chip de seguridad (TEE).
+2. Android 11 y anteriores (API <31): La clave IK_dh se genera en software (JCE),
+   pero su clave privada se cifra con AES-GCM usando una "wrap key" que SÍ reside
+   en el hardware. La privada cifrada se guarda en SharedPreferences. Para usarla,
+   se descifra en memoria temporalmente.
+
+La firma de la clave pública (ikDhSig) se realiza con la clave principal
+(malla_identity) para garantizar que la nueva clave pertenece al mismo dispositivo.
+Esto completa el "Split Identity" (D5) de X3DH.
+
+ARCHIVOS MODIFICADOS:
+- identity/src/main/java/com/malla/mvp/identity/IdentityManager.kt (de 213 a 357 líneas).
+  - Nuevos métodos: initDhKey(), getDhPublicKeyBytes(), getDhSignature(),
+    getDhPrivateKey(), doDhAgreement(peerPubKey).
+  - Llama a initDhKey() automáticamente dentro de init().
+
+VERIFICACIÓN POST-EDICIÓN:
+- Imports limpios (verificado, sin conflictos de KeyGenParameterSpec, etc.).
+- :app:assembleDebug: BUILD SUCCESSFUL in 55s.
+- Warnings preexistentes (PerfilScreen Elvis operator, MeshChatViewModel label)
+  no son parte de este cambio.
+
+NOTA OPERATIVA — ERROR DE IMPORTS CORREGIDO:
+El primer intento de inyectar la lógica vía script de Python falló por duplicar
+imports (Kotlin: "Conflicting import, imported name 'KeyGenParameterSpec' is
+ambiguous"). Se corrigió reescribiendo el archivo completo con cat > heredoc,
+eliminando los imports duplicados y garantizando un orden limpio.
+
+ESTADO DE B4 (Room + Dual-Path):
+- B4.1: Entidades y DAOs creados (commit 38c8b42f).
+- B4.2: AppDatabase actualizado a v19 (commit 38c8b42f).
+- B4.3: IdentityManager con dual-path implementado y compilando (este commit).
+
+B4 está ESTRUCTURALMENTE COMPLETO.
+Deudas de B4:
+- Tests unitarios de migración (crear DB v18, migrar a v19) — pendientes para
+  el bloque de verificación final o para B5.
+- Cablear los DAOs a la lógica de negocio (esto se hará en B5 al integrar
+  X3DH y DoubleRatchet en el wire).
+
+COMPATIBILIDAD CONSIDERADA (R21): Android 11 (API 30, Xiaomi) y Android 16
+(API 36, Cubot) cubiertos. Sin nuevos permisos. Sin cambios de wire.

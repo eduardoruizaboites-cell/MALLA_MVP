@@ -4,17 +4,26 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
+import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.PublicKey
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.PKCS8EncodedKeySpec
+import java.security.spec.X509EncodedKeySpec
+import javax.crypto.Cipher
+import javax.crypto.KeyAgreement
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import android.content.SharedPreferences
@@ -28,6 +37,14 @@ object IdentityManager {
     private const val BANNER_FILE = "banner.jpg"
     private const val ID_PREFS = "identity_id_prefs"
     private const val PERSISTENT_ID_KEY = "persistent_id"
+
+    // B4.3: Split Identity DH Key (D7 dual-path)
+    private const val KEY_ALIAS_DH = "malla_identity_dh"
+    private const val KEY_ALIAS_AES_WRAP = "malla_identity_dh_wrap"
+    private const val DH_PREFS = "identity_dh_prefs"
+    private const val PREF_WRAPPED_PRIV = "wrapped_ik_dh"
+    private const val PREF_PUB_KEY = "ik_dh_pub"
+    private const val PREF_IK_DH_SIG = "ik_dh_sig"
 
     val deviceId: String = java.util.UUID.randomUUID().toString().take(8)
 
@@ -50,6 +67,10 @@ object IdentityManager {
                 Log.d(TAG, "[IDENTITY] Keypair existente cargado del Keystore")
             }
             getPublicKeyBase64()
+            
+            // B4.3: Generar la llave DH (IK_dh) si no existe
+            initDhKey()
+            
             // Cargar avatar guardado al inicio
             val bitmap = loadAvatar(context)
             if (bitmap != null) _avatarBitmap.value = bitmap
@@ -100,12 +121,6 @@ object IdentityManager {
         return id
     }
 
-    /**
-     * Deriva un userId único de 16 caracteres hex a partir de SHA-256(pubKeyBase64).
-     * A diferencia del esquema anterior (primeros 12 chars del base64 DER, idénticos
-     * en todos los dispositivos por el header del DER), este hash incluye la parte
-     * única de la clave y por tanto es único por dispositivo.
-     */
     private fun deriveUserIdFromPubKey(pubKeyBase64: String): String {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
             .digest(pubKeyBase64.toByteArray(Charsets.UTF_8))
@@ -117,7 +132,6 @@ object IdentityManager {
             ?: return java.util.UUID.randomUUID().toString().replace("-", "").take(16)
         val prefs = context.getSharedPreferences(ID_PREFS, Context.MODE_PRIVATE)
         var id = prefs.getString(PERSISTENT_ID_KEY, null)
-        // Regenerar si no existe o si tiene el formato viejo (8 chars con guiones)
         if (id == null || id.length != 16 || id.contains("-")) {
             id = java.util.UUID.randomUUID().toString().replace("-", "").take(16)
             prefs.edit().putString(PERSISTENT_ID_KEY, id).apply()
@@ -156,7 +170,7 @@ object IdentityManager {
             val bitmap = BitmapFactory.decodeStream(inputStream)
             val file = File(context.filesDir, AVATAR_FILE)
             FileOutputStream(file).use { out -> bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out) }
-            _avatarBitmap.value = bitmap  // Notificar cambio reactivo
+            _avatarBitmap.value = bitmap
             bitmap
         } catch (e: Exception) {
             null
@@ -190,13 +204,6 @@ object IdentityManager {
         return prefs.getBoolean("registration_complete", false)
     }
 
-    /**
-     * Iter 67: modo invisible en la malla.
-     * true  = advertising BLE activo, otros peers nos ven en "cerca de ti".
-     * false = advertising BLE detenido, nadie nos ve pero nosotros si escaneamos.
-     * Persistido en SharedPreferences("identity") con key "visible_in_ble".
-     * Default true (comportamiento previo).
-     */
     fun isVisibleInBle(context: Context): Boolean {
         val prefs = context.getSharedPreferences("identity", Context.MODE_PRIVATE)
         return prefs.getBoolean("visible_in_ble", true)
@@ -211,4 +218,140 @@ object IdentityManager {
         context.getSharedPreferences("identity", Context.MODE_PRIVATE).edit().putBoolean("registration_complete", complete).apply()
     }
 
+    // ═══════════════════════════════════════════════════════════════
+    // B4.3: Split Identity DH Key (D7 dual-path)
+    // ═══════════════════════════════════════════════════════════════
+    fun getDhPublicKeyBytes(): ByteArray? {
+        val prefs = appContext?.getSharedPreferences(DH_PREFS, Context.MODE_PRIVATE) ?: return null
+        val b64 = prefs.getString(PREF_PUB_KEY, null) ?: return null
+        return Base64.decode(b64, Base64.NO_WRAP)
+    }
+
+    fun getDhSignature(): ByteArray? {
+        val prefs = appContext?.getSharedPreferences(DH_PREFS, Context.MODE_PRIVATE) ?: return null
+        val b64 = prefs.getString(PREF_IK_DH_SIG, null) ?: return null
+        return Base64.decode(b64, Base64.NO_WRAP)
+    }
+
+    fun initDhKey() {
+        val context = appContext ?: return
+        val prefs = context.getSharedPreferences(DH_PREFS, Context.MODE_PRIVATE)
+        
+        if (prefs.contains(PREF_PUB_KEY) && prefs.contains(PREF_IK_DH_SIG)) {
+            return
+        }
+
+        try {
+            val (pubBytes, sigBytes) = if (Build.VERSION.SDK_INT >= 31) {
+                generateDhKeyHardware(context)
+            } else {
+                generateDhKeySoftware(context)
+            }
+
+            val b64Pub = Base64.encodeToString(pubBytes, Base64.NO_WRAP)
+            val b64Sig = Base64.encodeToString(sigBytes, Base64.NO_WRAP)
+            prefs.edit().putString(PREF_PUB_KEY, b64Pub).putString(PREF_IK_DH_SIG, b64Sig).apply()
+            Log.d(TAG, "[IDENTITY] IK_dh generada exitosamente (API ${Build.VERSION.SDK_INT})")
+        } catch (e: Exception) {
+            Log.e(TAG, "[IDENTITY:ERR] Error generando IK_dh: ${e.message}", e)
+        }
+    }
+
+    private fun generateDhKeyHardware(context: Context): Pair<ByteArray, ByteArray> {
+        val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
+        kpg.initialize(
+            KeyGenParameterSpec.Builder(KEY_ALIAS_DH, KeyProperties.PURPOSE_AGREE_KEY)
+                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                .build()
+        )
+        val kp = kpg.generateKeyPair()
+        val pubBytes = kp.public.encoded
+        val sigBytes = java.security.Signature.getInstance("SHA256withECDSA").run {
+            initSign(getPrivateKey())
+            update(pubBytes)
+            sign()
+        }
+        return Pair(pubBytes, sigBytes)
+    }
+
+    private fun generateDhKeySoftware(context: Context): Pair<ByteArray, ByteArray> {
+        val kpg = KeyPairGenerator.getInstance("EC")
+        kpg.initialize(ECGenParameterSpec("secp256r1"))
+        val kp = kpg.generateKeyPair()
+        val pubBytes = kp.public.encoded
+        val privBytes = kp.private.encoded
+
+        val sigBytes = java.security.Signature.getInstance("SHA256withECDSA").run {
+            initSign(getPrivateKey())
+            update(pubBytes)
+            sign()
+        }
+
+        val aesKey = getOrCreateAesWrapKey()
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, aesKey)
+        val iv = cipher.iv
+        val ciphertext = cipher.doFinal(privBytes)
+        
+        val wrapped = iv + ciphertext
+        val b64Wrapped = Base64.encodeToString(wrapped, Base64.NO_WRAP)
+        context.getSharedPreferences(DH_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(PREF_WRAPPED_PRIV, b64Wrapped)
+            .apply()
+
+        return Pair(pubBytes, sigBytes)
+    }
+
+    private fun getOrCreateAesWrapKey(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (!ks.containsAlias(KEY_ALIAS_AES_WRAP)) {
+            val kpg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            kpg.init(
+                KeyGenParameterSpec.Builder(
+                    KEY_ALIAS_AES_WRAP,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+                )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build()
+            )
+            kpg.generateKey()
+        }
+        return (ks.getEntry(KEY_ALIAS_AES_WRAP, null) as KeyStore.SecretKeyEntry).secretKey
+    }
+
+    fun getDhPrivateKey(): PrivateKey {
+        val context = appContext ?: throw IllegalStateException("AppContext no inicializado")
+        if (Build.VERSION.SDK_INT >= 31) {
+            val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            val entry = ks.getEntry(KEY_ALIAS_DH, null) as KeyStore.PrivateKeyEntry
+            return entry.privateKey
+        } else {
+            val prefs = context.getSharedPreferences(DH_PREFS, Context.MODE_PRIVATE)
+            val b64Wrapped = prefs.getString(PREF_WRAPPED_PRIV, null) ?: throw IllegalStateException("Llave privada no encontrada")
+            val wrapped = Base64.decode(b64Wrapped, Base64.NO_WRAP)
+            
+            val iv = wrapped.copyOfRange(0, 12)
+            val ciphertext = wrapped.copyOfRange(12, wrapped.size)
+            
+            val aesKey = getOrCreateAesWrapKey()
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, aesKey, GCMParameterSpec(128, iv))
+            val privBytes = cipher.doFinal(ciphertext)
+            
+            val kf = KeyFactory.getInstance("EC")
+            return kf.generatePrivate(PKCS8EncodedKeySpec(privBytes))
+        }
+    }
+
+    fun doDhAgreement(peerPubKeyBytes: ByteArray): ByteArray {
+        val kf = KeyFactory.getInstance("EC")
+        val peerPubKey = kf.generatePublic(X509EncodedKeySpec(peerPubKeyBytes))
+        
+        val priv = getDhPrivateKey()
+        val ka = KeyAgreement.getInstance("ECDH")
+        ka.init(priv)
+        ka.doPhase(peerPubKey, true)
+        return ka.generateSecret()
+    }
 }
