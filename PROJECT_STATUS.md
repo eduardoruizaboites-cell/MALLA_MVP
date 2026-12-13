@@ -3336,3 +3336,46 @@ VERIFICACIÓN:
 SIGUIENTE PASO (B5.4.2):
 Reemplazar los mapas en memoria (activeSpks, activeOpks) de ChatCryptoManager
 por consultas a Room. Esto permite que las llaves sobrevivan reinicios de app.
+
+── ENTRADA — 2026-12-13 (WIRE: B5.4.2 — ChatCryptoManager con persistencia Room) ──
+Compilación: BUILD SUCCESSFUL (:app:assembleDebug in 28s).
+HEAD previo: da710909 (feat(data): B5.4.1).
+
+QUÉ SE HIZO (B5.4.2):
+1. ChatCryptoManager:
+   - Eliminado el uso de mapas en memoria (activeSpks, activeOpks).
+   - getLocalPrekeyBundle() ahora consulta Room (signed_prekeys, one_time_prekeys).
+   - Si no hay SPK/OPK en Room, genera 1 SPK y 100 OPKs, las cifra con
+     IdentityManager.wrapKey() y las persiste.
+   - decrypt("x3dh_init") recupera la SPK y la OPK de Room, las descifra con
+     IdentityManager.unwrapKey(), y marca la OPK como consumida.
+2. NetworkService:
+   - Llamada actualizada para pasar App.context a ChatCryptoManager.
+3. Visibilidad (DhKeyPair):
+   - Se reemplazó el uso de DhKeyPair (internal en :core) por java.security.KeyFactory
+     local en ChatCryptoManager para reconstruir PrivateKey desde bytes.
+
+VERIFICACIÓN:
+- ChatCryptoManager compila sin errores de visibilidad.
+- :app:assembleDebug BUILD SUCCESSFUL in 28s.
+
+ESTADO DE B5:
+- B5.1: Inventario.
+- B5.2: Diseño.
+- B5.3.1: Creación de ChatCryptoManager.
+- B5.3.2: Conexión a NetworkService (envío/recibo en el wire).
+- B5.4.1: Room v20 (tabla signed_prekeys) + wrapKey/unwrapKey.
+- B5.4.2: ChatCryptoManager leyendo/escribiendo prekeys desde Room.
+
+B5 está ESTRUCTURALMENTE COMPLETO.
+Con esto, el flujo de mensajería TCP ya utiliza X3DH + Double Ratchet para
+cifrar el contenido, y las llaves sobreviven reinicios de la app.
+
+DEUDA ABIERTA (post-B5):
+- runBlocking: ChatCryptoManager usa runBlocking para consultar Room. Esto
+  bloquea el hilo de IO de NetworkService mientras se espera la DB. Debe
+  migrarse a suspend functions en un refactor.
+- Tests end-to-end: falta un test de integración que verifique el handshake
+  X3DH completo (initiator + responder) a través de NetworkService.
+- Rotación de SPK: la SPK actual no rota. Se debe agregar un worker que la
+  regenere cada 7 días.

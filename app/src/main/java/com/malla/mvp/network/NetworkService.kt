@@ -188,7 +188,7 @@ object NetworkService {
                     output = DataOutputStream(socket.getOutputStream())
 
                     // 1. Enviar nuestra clave pública y datos de identidad
-                    val bundleB64 = ChatCryptoManager.getLocalPrekeyBundle()?.serialize()?.let { Base64.encodeToString(it, Base64.NO_WRAP) } ?: ""
+                    val bundleB64 = ChatCryptoManager.getLocalPrekeyBundle(App.context)?.serialize()?.let { Base64.encodeToString(it, Base64.NO_WRAP) } ?: ""
                     val identityPayload = "$localPublicKeyBase64|$localUserId|$localDisplayName|$bundleB64"
                     output?.writeUTF(identityPayload)
                     output?.flush()
