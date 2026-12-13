@@ -82,10 +82,36 @@ object MessageReceiver {
                         return@collect  // No procesar como mensaje de chat
                     }
 
+                    // FIX 1.1b: Si nos piden el bundle, lo reenviamos reseteando el flag
+                    if (json.optString("type") == "bundle_request") {
+                        DiagnosticsLogger.log(TAG, "[BUNDLE] Recibido bundle_request de $senderId. Reseteando flag y reenviando.")
+                        ChatCryptoManager.resetBundleSent(senderId)
+                        val fakeMsg = MeshMessage(content = "", senderId = senderId, timestamp = 0L, type = "read_all")
+                        // Reutilizamos el enviador del TransportManager (que enviará el bundle por el flag reseteado)
+                        TransportManager.send(senderId, fakeMsg)
+                        return@collect
+                    }
+
                     // Descifrar si es un mensaje cifrado (suspend)
                     val decryptedContent = if (cryptoType != "plain" && rawContent.isNotBlank()) {
                         val dec = ChatCryptoManager.decrypt(context, senderId, cryptoType, rawContent)
-                        dec ?: "[Error de descifrado: $cryptoType]"
+                        if (dec == null) {
+                            DiagnosticsLogger.log(TAG, "[DECRYPT:FAIL] Falla al descifrar tipo $cryptoType de $senderId. Solicitando bundle_request y descartando mensaje.")
+                            // Disparamos bundle_request de vuelta al emisor
+                            val reqPayload = org.json.JSONObject().apply {
+                                put("senderId", IdentityManager.getIdentityId())
+                                put("type", "bundle_request")
+                                put("content", "")
+                                put("timestamp", System.currentTimeMillis())
+                            }.toString().toByteArray(Charsets.UTF_8)
+                            val nearby = ProximityEngine.nearbyUsers.value.firstOrNull { it.userId == senderId }
+                            val btDevice = nearby?.bluetoothDevice
+                            if (btDevice != null) {
+                                BleManager.connectAndWriteData(btDevice, BleManager.MESSAGE_CHAR_UUID, reqPayload)
+                            }
+                            return@collect // Abortar procesamiento, NO insertar error en DB
+                        }
+                        dec
                     } else rawContent
 
                     meshMsg = MeshMessage(

@@ -121,12 +121,20 @@ object TransportManager {
                 }
             } else null
 
+            // FIX 1.1b: NUNCA enviar plaintext. Si falla el cifrado o falta el bundle,
+            // abortar el envío. El mensaje se queda en la cola persistente (MessageRetryWorker).
+            if (message.type == "chat" && cryptoResult == null) {
+                DiagnosticsLogger.log(TAG, "[SEND] crypto=FALLBACK_QUEUED — Mensaje a $contactId no enviado por BLE (falta bundle o ratchet). Queda en cola.")
+                return@withContext false
+            }
+
             val payload = org.json.JSONObject().apply {
                 put("senderId", message.senderId)
                 if (cryptoResult != null) {
                     put("content", cryptoResult.second)
                     put("crypto_type", cryptoResult.first)
                 } else {
+                    // Solo mensajes de control (typing, read_all, etc) llegan aquí
                     put("content", message.content)
                     put("crypto_type", "plain")
                 }

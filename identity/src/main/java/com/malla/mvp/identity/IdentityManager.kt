@@ -236,24 +236,43 @@ object IdentityManager {
     fun initDhKey() {
         val context = appContext ?: return
         val prefs = context.getSharedPreferences(DH_PREFS, Context.MODE_PRIVATE)
-        
+
+        // Estado ya persistido: validar coherencia antes de confiar en él
         if (prefs.contains(PREF_PUB_KEY) && prefs.contains(PREF_IK_DH_SIG)) {
-            return
+            val apiLow = Build.VERSION.SDK_INT < 31
+            val hwPathMissingWrapped = apiLow && !prefs.contains(PREF_WRAPPED_PRIV)
+            if (hwPathMissingWrapped) {
+                Log.w(TAG, "[DH:INIT] Inconsistente (API<31 sin wrapped). Regenerando.")
+                prefs.edit().clear().apply()
+            } else {
+                Log.d(TAG, "[DH:INIT] Estado OK (API ${Build.VERSION.SDK_INT}). No regenera.")
+                return
+            }
         }
 
         try {
-            val (pubBytes, sigBytes) = if (Build.VERSION.SDK_INT >= 31) {
-                generateDhKeyHardware(context)
+            // Triple: (pubBytes, sigBytes, pathUsed). Asignación en expresión, no en ramas.
+            val (pubBytes, sigBytes, pathUsed) = if (Build.VERSION.SDK_INT >= 31) {
+                try {
+                    val pair = generateDhKeyHardware(context)
+                    Triple(pair.first, pair.second, "hardware")
+                } catch (e: Exception) {
+                    Log.e(TAG, "[DH:INIT] Hardware falló (API ${Build.VERSION.SDK_INT}): ${e.message} — fallback software")
+                    val pair = generateDhKeySoftware(context)
+                    Triple(pair.first, pair.second, "software_fallback")
+                }
             } else {
-                generateDhKeySoftware(context)
+                val pair = generateDhKeySoftware(context)
+                Triple(pair.first, pair.second, "software")
             }
 
             val b64Pub = Base64.encodeToString(pubBytes, Base64.NO_WRAP)
             val b64Sig = Base64.encodeToString(sigBytes, Base64.NO_WRAP)
             prefs.edit().putString(PREF_PUB_KEY, b64Pub).putString(PREF_IK_DH_SIG, b64Sig).apply()
-            Log.d(TAG, "[IDENTITY] IK_dh generada exitosamente (API ${Build.VERSION.SDK_INT})")
+            val wrappedFlag = if (prefs.contains(PREF_WRAPPED_PRIV)) "YES" else "NO"
+            Log.d(TAG, "[DH:INIT] OK path=$pathUsed pub=${pubBytes.size}B sig=${sigBytes.size}B wrapped=$wrappedFlag")
         } catch (e: Exception) {
-            Log.e(TAG, "[IDENTITY:ERR] Error generando IK_dh: ${e.message}", e)
+            Log.e(TAG, "[DH:INIT] Fallo total generando IK_dh: ${e.message}", e)
         }
     }
 
@@ -322,26 +341,33 @@ object IdentityManager {
 
     fun getDhPrivateKey(): PrivateKey {
         val context = appContext ?: throw IllegalStateException("AppContext no inicializado")
-        if (Build.VERSION.SDK_INT >= 31) {
-            val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            val entry = ks.getEntry(KEY_ALIAS_DH, null) as KeyStore.PrivateKeyEntry
-            return entry.privateKey
-        } else {
-            val prefs = context.getSharedPreferences(DH_PREFS, Context.MODE_PRIVATE)
-            val b64Wrapped = prefs.getString(PREF_WRAPPED_PRIV, null) ?: throw IllegalStateException("Llave privada no encontrada")
+        val prefs = context.getSharedPreferences(DH_PREFS, Context.MODE_PRIVATE)
+
+        // Path 1: software — wrapped presente, privada recuperable
+        val b64Wrapped = prefs.getString(PREF_WRAPPED_PRIV, null)
+        if (b64Wrapped != null) {
             val wrapped = Base64.decode(b64Wrapped, Base64.NO_WRAP)
-            
             val iv = wrapped.copyOfRange(0, 12)
             val ciphertext = wrapped.copyOfRange(12, wrapped.size)
-            
             val aesKey = getOrCreateAesWrapKey()
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, aesKey, GCMParameterSpec(128, iv))
             val privBytes = cipher.doFinal(ciphertext)
-            
             val kf = KeyFactory.getInstance("EC")
             return kf.generatePrivate(PKCS8EncodedKeySpec(privBytes))
         }
+
+        // Path 2: hardware — API 31+ con PURPOSE_AGREE_KEY
+        if (Build.VERSION.SDK_INT >= 31) {
+            val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            val entry = ks.getEntry(KEY_ALIAS_DH, null) as? KeyStore.PrivateKeyEntry
+            if (entry != null) return entry.privateKey
+        }
+
+        // Sin privada disponible: NO generar huérfana. Fallar visible.
+        // initDhKey() es la única función que debe generar el par completo.
+        Log.e(TAG, "[DH:PRIV] IK_dh no inicializada (API ${Build.VERSION.SDK_INT}). initDhKey() debe ejecutarse primero.")
+        throw IllegalStateException("IK_dh no inicializada — ejecutar initDhKey() antes de getDhPrivateKey()")
     }
 
     fun doDhAgreement(peerPubKeyBytes: ByteArray): ByteArray {

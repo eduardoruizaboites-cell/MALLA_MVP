@@ -3421,3 +3421,33 @@ DEUDAS ABIERTAS:
 
 NOTA OPERATIVA: Esta sesión ha sido larga. Se cierra formalmente con tag
 'cierre-sesion-b5-pendiente' para arrancar limpio en el próximo chat.
+
+── ENTRADA — 2026-12-13 (FASE 1.1 — Fix de Seguridad de Mensajería) ──
+Compilación: BUILD SUCCESSFUL (:app:assembleDebug in 16s).
+HEAD previo: cb8ecdd7 (chore(status): R14 — cierre sesión B5).
+QUÉ SE HIZO (Fase 1.1 de la hoja de ruta de seguridad):
+1. IdentityManager.kt (initDhKey / getDhPrivateKey):
+   - Reescritura completa de initDhKey() usando Triple(pub, sig, path) para evitar
+     el error de Kotlin "Val cannot be reassigned".
+   - Fallback de hardware (PURPOSE_AGREE_KEY) en API 31+ ahora captura la excepción
+     y hace un fallback coherente a software (genera pub, sig, wrapped).
+   - getDhPrivateKey() ya NO genera llaves privadas huérfanas si falla. Lanza
+     IllegalStateException con log [DH:PRIV] para forzar un fallo visible.
+2. TransportManager.kt (send):
+   - FIX CRÍTICO: NUNCA se envía texto plano. Si peerBundle == null o encrypt()
+     devuelve null, el mensaje NO se envía por BLE. Devuelve false y el mensaje
+     queda en la cola persistente (MessageRetryWorker). Log [SEND] crypto=FALLBACK_QUEUED.
+3. MessageReceiver.kt (processInternal):
+   - FIX CRÍTICO: Si ChatCryptoManager.decrypt() falla, NO se inserta "[Error de
+     descifrado]" en la base de datos. En su lugar, se descarta el mensaje, se
+     emite un log [DECRYPT:FAIL], y se envía un mensaje de control "bundle_request"
+     al emisor para que reenvíe su bundle.
+   - Se agregó el manejo del tipo "bundle_request" en el bloque JSON. Al recibirlo,
+     resetea el flag de bundle enviado y reenvía el bundle local al peer.
+VERIFICACIÓN:
+- El working tree queda con cambios en los 3 archivos.
+- La compilación de :identity y :app es exitosa.
+DEUDA ABIERTA (siguiente sesión):
+- Verificación en device (Xiaomi + Cubot) con ADB logcat para confirmar que I1 e I3 se cumplen.
+- Bug E: BleManager (cola de escritura en API 34+) y Bug B (reintentos de bundle).
+──────────────────────────────
