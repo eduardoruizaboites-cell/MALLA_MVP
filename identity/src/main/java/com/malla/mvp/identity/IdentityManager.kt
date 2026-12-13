@@ -354,4 +354,22 @@ object IdentityManager {
         ka.doPhase(peerPubKey, true)
         return ka.generateSecret()
     }
+
+    fun wrapKey(data: ByteArray): ByteArray {
+        val aesKey = getOrCreateAesWrapKey()
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, aesKey)
+        val iv = cipher.iv
+        val ciphertext = cipher.doFinal(data)
+        return iv + ciphertext
+    }
+
+    fun unwrapKey(data: ByteArray): ByteArray {
+        val aesKey = getOrCreateAesWrapKey()
+        val iv = data.copyOfRange(0, 12)
+        val ciphertext = data.copyOfRange(12, data.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, aesKey, GCMParameterSpec(128, iv))
+        return cipher.doFinal(ciphertext)
+    }
 }

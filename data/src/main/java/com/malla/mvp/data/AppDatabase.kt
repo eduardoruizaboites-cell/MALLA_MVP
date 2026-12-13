@@ -7,42 +7,18 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
-import com.malla.mvp.data.dao.ConversationDao
-import com.malla.mvp.data.dao.MessageDao
-import com.malla.mvp.data.dao.StoryDao
-import com.malla.mvp.data.dao.PollDao
-import com.malla.mvp.data.dao.IdentityDao
-import com.malla.mvp.data.dao.ContactDao
-import com.malla.mvp.data.dao.RatchetSessionDao
-import com.malla.mvp.data.dao.OneTimePrekeyDao
-import com.malla.mvp.data.dao.IdentityDhDao
-import com.malla.mvp.data.entity.ConversationEntity
-import com.malla.mvp.data.entity.MessageEntity
-import com.malla.mvp.data.entity.StoryEntity
-import com.malla.mvp.data.entity.PollEntity
-import com.malla.mvp.data.entity.PollOptionEntity
-import com.malla.mvp.data.entity.UserIdentityEntity
-import com.malla.mvp.data.entity.ContactEntity
-import com.malla.mvp.data.entity.PollVoteEntity
-import com.malla.mvp.data.entity.RatchetSessionEntity
-import com.malla.mvp.data.entity.OneTimePrekeyEntity
-import com.malla.mvp.data.entity.IdentityDhEntity
+import com.malla.mvp.data.dao.*
+import com.malla.mvp.data.entity.*
 
 @Database(
     entities = [
-        ConversationEntity::class,
-        MessageEntity::class,
-        StoryEntity::class,
-        PollEntity::class,
-        PollOptionEntity::class,
-        UserIdentityEntity::class,
-        ContactEntity::class,
-        PollVoteEntity::class,
-        RatchetSessionEntity::class,
-        OneTimePrekeyEntity::class,
-        IdentityDhEntity::class
+        ConversationEntity::class, MessageEntity::class, StoryEntity::class,
+        PollEntity::class, PollOptionEntity::class, UserIdentityEntity::class,
+        ContactEntity::class, PollVoteEntity::class,
+        RatchetSessionEntity::class, OneTimePrekeyEntity::class, IdentityDhEntity::class,
+        SignedPrekeyEntity::class
     ],
-    version = 19,
+    version = 20,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -55,6 +31,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun ratchetSessionDao(): RatchetSessionDao
     abstract fun oneTimePrekeyDao(): OneTimePrekeyDao
     abstract fun identityDhDao(): IdentityDhDao
+    abstract fun signedPrekeyDao(): SignedPrekeyDao
 
     companion object {
         private const val SELF_CHAT_SQL_COLUMNS =
@@ -71,20 +48,16 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE messages ADD COLUMN isDeleted INTEGER NOT NULL DEFAULT 0")
             }
         }
-
         val MIGRATION_14_15 = object : Migration(14, 15) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE messages ADD COLUMN pollId TEXT")
             }
         }
-
         val MIGRATION_15_16 = object : Migration(15, 16) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE messages ADD COLUMN isPinned INTEGER NOT NULL DEFAULT 0")
             }
         }
-
-        // Iter 53: type en messages + isFavorite/isMuted en contacts
         val MIGRATION_16_17 = object : Migration(16, 17) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE messages ADD COLUMN type TEXT NOT NULL DEFAULT 'chat'")
@@ -92,8 +65,6 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE contacts ADD COLUMN isMuted INTEGER NOT NULL DEFAULT 0")
             }
         }
-
-        // Iter 73 (1b): campos de retry + indices para cola persistente de reintentos
         val MIGRATION_17_18 = object : Migration(17, 18) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE messages ADD COLUMN retryCount INTEGER NOT NULL DEFAULT 0")
@@ -138,13 +109,12 @@ abstract class AppDatabase : RoomDatabase() {
                             .addMigrations(
                                 MIGRATION_1_2, MIGRATION_13_14, MIGRATION_14_15,
                                 MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18,
-                                MIGRATION_18_19
+                                MIGRATION_18_19, MIGRATION_19_20
                             )
                             .addCallback(CALLBACK)
                             .build()
                             .also { INSTANCE = it }
                     } catch (e: Exception) {
-                        // D9: NO se borra el archivo de DB en caso de fallo.
                         Log.e("AppDatabase", "Error al crear BD. NO se borra el archivo (D9).", e)
                         null
                     }

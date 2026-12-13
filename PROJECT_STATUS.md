@@ -3313,3 +3313,26 @@ COMPATIBILIDAD CONSIDERADA (R21): Android 11 + Android 16. Sin cambios de
 wire format externo (sigue siendo bytes cifrados con AES-GCM). Los peers con
 versiones antiguas que no envíen PrekeyBundle seguirán usando el cifrado
 estático (fallback).
+
+── ENTRADA — 2026-12-13 (DATA: B5.4.1 — Room v20 + SPK persistence) ──
+Compilación: BUILD SUCCESSFUL (:app:assembleDebug).
+HEAD previo: fe3ef0b6 (feat(wire): B5.3.2).
+
+QUÉ SE HIZO (B5.4.1):
+1. IdentityManager: Se agregaron los métodos wrapKey() y unwrapKey() para
+   cifrar/descifrar datos con la llave AES maestra del hardware (la misma que
+   protege la IK_dh en API <31).
+2. Room v20: Se creó la tabla signed_prekeys (spkId PK, privKeyWrapped BLOB,
+   pubKeyBytes BLOB, signatureBytes BLOB, createdAt) para persistir la SPK
+   firmada del dispositivo.
+3. Se creó el DAO SignedPrekeyDao y la migración MIGRATION_19_20.
+
+VERIFICACIÓN:
+- wrapKey/unwrapKey agregados a IdentityManager.kt.
+- SignedPrekeyEntity y SignedPrekeyDao creados.
+- AppDatabase actualizado a version = 20.
+- :app:assembleDebug BUILD SUCCESSFUL.
+
+SIGUIENTE PASO (B5.4.2):
+Reemplazar los mapas en memoria (activeSpks, activeOpks) de ChatCryptoManager
+por consultas a Room. Esto permite que las llaves sobrevivan reinicios de app.
