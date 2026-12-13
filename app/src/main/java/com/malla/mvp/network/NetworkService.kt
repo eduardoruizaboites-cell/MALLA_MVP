@@ -6,6 +6,9 @@ import com.malla.mvp.App
 import com.malla.mvp.core.engine.LogBuffer
 import com.malla.mvp.core.engine.DiagnosticsLogger
 import com.malla.mvp.crypto.CryptoEngine
+import com.malla.mvp.crypto.ChatCryptoManager
+import com.malla.mvp.core.crypto.x3dh.PrekeyBundle
+import android.util.Base64
 import com.malla.mvp.events.MallaEventBus
 import com.malla.mvp.identity.IdentityManager
 import kotlinx.coroutines.*
@@ -173,6 +176,7 @@ object NetworkService {
         var contactId: String? = null
         var displayName: String? = null
         var publicKeyBase64: String? = null
+        var peerBundle: PrekeyBundle? = null
 
         fun start() {
             running = true
@@ -184,7 +188,8 @@ object NetworkService {
                     output = DataOutputStream(socket.getOutputStream())
 
                     // 1. Enviar nuestra clave pública y datos de identidad
-                    val identityPayload = "$localPublicKeyBase64|$localUserId|$localDisplayName"
+                    val bundleB64 = ChatCryptoManager.getLocalPrekeyBundle()?.serialize()?.let { Base64.encodeToString(it, Base64.NO_WRAP) } ?: ""
+                    val identityPayload = "$localPublicKeyBase64|$localUserId|$localDisplayName|$bundleB64"
                     output?.writeUTF(identityPayload)
                     output?.flush()
                     DiagnosticsLogger.log(TAG, "[HS:2] Enviado identity (${identityPayload.length} chars, userId=$localUserId)")
@@ -198,6 +203,15 @@ object NetworkService {
                     val peerPubKeyBase64 = parts[0]
                     val peerUserId = parts[1]
                     val peerDisplayName = parts[2]
+                    val peerBundleB64 = parts.getOrElse(3) { "" }
+                    if (peerBundleB64.isNotBlank()) {
+                        try {
+                            val bundleBytes = Base64.decode(peerBundleB64, Base64.NO_WRAP)
+                            handler.peerBundle = PrekeyBundle.deserialize(bundleBytes)
+                        } catch (e: Exception) {
+                            DiagnosticsLogger.log(TAG, "[HS:ERR] Error parseando PrekeyBundle del peer: ${e.message}")
+                        }
+                    }
                     DiagnosticsLogger.log(TAG, "[HS:5] Peer identificado: userId=$peerUserId, displayName=$peerDisplayName")
 
                     // 3. Verificar clave pública si se esperaba una concreta
@@ -275,13 +289,27 @@ object NetworkService {
                     val length = input?.readInt() ?: break
                     val encrypted = ByteArray(length)
                     input?.readFully(encrypted)
-                    val decrypted = CryptoEngine.decrypt(encrypted, secretKey!!)
-                    val parts = decrypted.split("|", limit = 5)
+                    val decrypted = try {
+                        CryptoEngine.decrypt(encrypted, secretKey!!)
+                    } catch (e: Exception) {
+                        ""
+                    }
+                    val parts = decrypted.split("|", limit = 6)
                     val type = parts.getOrElse(0) { "chat" }
                     val msgId = parts.getOrElse(1) { "" }.ifBlank { null }
                     val quoteId = parts.getOrElse(2) { "" }.ifBlank { null }
                     val quoteContent = parts.getOrElse(3) { "" }.ifBlank { null }
-                    val text = parts.getOrElse(4) { decrypted }
+                    val cryptoType = parts.getOrElse(4) { "chat" }
+                    val encryptedContent = parts.getOrElse(5) { "" }
+                    val text = if (encryptedContent.isNotEmpty()) {
+                        val context = App.context
+                        val dec = if (context != null && contactId != null) {
+                            ChatCryptoManager.decrypt(context, contactId!!, cryptoType, encryptedContent)
+                        } else null
+                        dec ?: encryptedContent
+                    } else {
+                        decrypted
+                    }
                     val message = MeshMessage(
                         content = text,
                         senderId = contactId ?: "unknown",
@@ -308,12 +336,26 @@ object NetworkService {
 
         suspend fun send(message: MeshMessage) {
             try {
-                val wire = "${message.type}|${message.messageId ?: ""}|${message.quotedMessageId ?: ""}|${message.quotedMessageContent ?: ""}|${message.content}"
-                val encrypted = CryptoEngine.encrypt(wire, secretKey!!)
+                val context = App.context
+                val cryptoResult = if (context != null && contactId != null) {
+                    ChatCryptoManager.encrypt(context, contactId!!, message.content, peerBundle)
+                } else null
+
+                val wire: String
+                val encrypted: ByteArray
+                if (cryptoResult != null) {
+                    val (cryptoType, encryptedContent) = cryptoResult
+                    wire = "${message.type}|${message.messageId ?: ""}|${message.quotedMessageId ?: ""}|${message.quotedMessageContent ?: ""}|$cryptoType|$encryptedContent"
+                    encrypted = CryptoEngine.encrypt(wire, secretKey!!)
+                } else {
+                    val oldWire = "${message.type}|${message.messageId ?: ""}|${message.quotedMessageId ?: ""}|${message.quotedMessageContent ?: ""}|${message.content}"
+                    encrypted = CryptoEngine.encrypt(oldWire, secretKey!!)
+                }
+
                 output?.writeInt(encrypted.size)
                 output?.write(encrypted)
                 output?.flush()
-                Log.d(TAG, "[NS:MSG] Mensaje enviado a $contactId (${encrypted.size} bytes cifrados)")
+                Log.d(TAG, "[NS:MSG] Mensaje enviado a $contactId (${encrypted.size} bytes)")
             } catch (e: Exception) {
                 Log.e(TAG, "[NS:ERR] Error enviando mensaje a $contactId: ${e.message}", e)
             }

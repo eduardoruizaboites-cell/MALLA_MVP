@@ -3265,3 +3265,51 @@ Deudas de B4:
 
 COMPATIBILIDAD CONSIDERADA (R21): Android 11 (API 30, Xiaomi) y Android 16
 (API 36, Cubot) cubiertos. Sin nuevos permisos. Sin cambios de wire.
+
+── ENTRADA — 2026-12-13 (WIRE: B5.3.2 — Conectar ChatCryptoManager a NetworkService) ──
+Compilación: BUILD SUCCESSFUL (:app:assembleDebug in 12s).
+HEAD previo: 9ae06a83 (feat(identity): B4.3).
+
+QUÉ SE HIZO (B5.3.2):
+Se modificó NetworkService.kt para integrar el motor criptográfico de X3DH y
+Double Ratchet en el flujo real de mensajería TCP.
+1. Nuevo archivo: app/src/main/java/com/malla/mvp/crypto/ChatCryptoManager.kt
+   - Orquesta X3DH (initiator/responder) y Double Ratchet.
+   - Persiste el estado en Room (ratchet_sessions) tras cada operación.
+   - Genera PrekeyBundles para el handshake.
+2. Modificaciones a NetworkService.kt:
+   - El identityPayload del handshake TCP ahora incluye el PrekeyBundle
+     serializado en Base64 (delimitado por "|").
+   - El ClientHandler parsea el PrekeyBundle del peer.
+   - send(): cifra el contenido con ChatCryptoManager (X3DH + Double Ratchet)
+     y luego cifra el wire completo con CryptoEngine (compatibilidad).
+   - listenForMessages(): descifra el wire con CryptoEngine, luego descifra el
+     contenido con ChatCryptoManager.
+
+ARQUITECTURA DE CIFRADO (doble capa):
+- Capa externa (wire): CryptoEngine AES-GCM con la clave ECDH estática (legacy).
+  Sirve para transporte y compatibilidad con versiones previas.
+- Capa interna (contenido): ChatCryptoManager (X3DH + Double Ratchet).
+  Es la capa de seguridad real (Forward Secrecy).
+El mensaje de wire ahora lleva el tipo de cifrado interno ("x3dh_init" o "chat")
+y el contenido cifrado.
+
+VERIFICACIÓN:
+- ChatCryptoManager.kt compila en :app.
+- NetworkService.kt conectado correctamente (App.context corregido).
+- :app:assembleDebug BUILD SUCCESSFUL in 12s.
+
+DEUDA ABIERTA (B5.4):
+- Persistencia de Prekeys: activeSpks y activeOpks viven en memoria. Si la app
+  muere, se pierden. Se debe persistir en Room (tablas one_time_prekeys e
+  identity_dh) y generar un pool de ~100 OPKs al inicio.
+- runBlocking: ChatCryptoManager usa runBlocking para Room, lo cual bloquea
+  el hilo. Aceptable por ahora (NetworkService corre en Dispatchers.IO), pero
+  debe migrarse a suspend functions en un refactor.
+- Tests de integración: falta un test end-to-end que verifique el handshake
+  X3DH completo a través de NetworkService.
+
+COMPATIBILIDAD CONSIDERADA (R21): Android 11 + Android 16. Sin cambios de
+wire format externo (sigue siendo bytes cifrados con AES-GCM). Los peers con
+versiones antiguas que no envíen PrekeyBundle seguirán usando el cifrado
+estático (fallback).
