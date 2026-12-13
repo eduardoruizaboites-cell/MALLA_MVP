@@ -3379,3 +3379,45 @@ DEUDA ABIERTA (post-B5):
   X3DH completo (initiator + responder) a través de NetworkService.
 - Rotación de SPK: la SPK actual no rota. Se debe agregar un worker que la
   regenere cada 7 días.
+
+── ENTRADA — 2026-12-13 (WIRE: Fixes de estabilidad BLE + Room v21) ──
+Compilación: BUILD SUCCESSFUL (:app:assembleDebug in 1m 8s).
+HEAD previo: 1394ae13 (B5.4.2). HEAD del commit de código: f907e2f875d215dd35aa3c6bf0e3b875780fd12f
+
+QUÉ SE HIZO (Iteración de diagnóstico y estabilización):
+Tras múltiples pruebas en device (Xiaomi API 30 + Cubot API 36), se detectaron
+y corrigieron 4 problemas que impedían el flujo correcto de X3DH en BLE:
+
+1. peer_bundles persistidos en Room (v21):
+   - Nuevo PeerBundleEntity + PeerBundleDao.
+   - MIGRATION_20_21 crea la tabla.
+   - ChatCryptoManager.savePeerBundle() ahora escribe en Room.
+   - ChatCryptoManager.getPeerBundle() lee de Room si no está en memoria.
+   - Esto resuelve el problema de que el bundle se perdía al reiniciar la app
+     o al llegar antes que el x3dh_init.
+
+2. TransportManager: context fix:
+   - Se agregó 'val context = com.malla.mvp.App.context' al inicio de send()
+     para que esté disponible antes del bloque de bundle_exchange.
+   - getPeerBundle ahora requiere context para leer Room.
+
+3. MessageReceiver: filtro de senderId inválido:
+   - Si el senderId es vacío o "unknown", se descarta el mensaje.
+   - Evita procesar mensajes huérfanos de sesiones anteriores.
+
+4. Logs detallados en ChatCryptoManager.decrypt():
+   - Se agregaron logs en cada paso del descifrado (peerIkSignPub, spkId, etc).
+   - Sirve para diagnosticar exactamente dónde falla si vuelve a fallar.
+
+VERIFICACIÓN: :app:assembleDebug BUILD SUCCESSFUL.
+PENDIENTE: Verificación en device (Xiaomi + Cubot). Se pausó la prueba
+para retomar en una nueva sesión con el chat limpio.
+
+DEUDAS ABIERTAS:
+- Verificación en device de los 4 fixes (principal).
+- Si el descifrado sigue fallando, los logs detallados dirán exactamente
+  si es problema de SPK no encontrada, firma inválida o hardware.
+- Priorizar TCP si BLE sigue fallando en el Cubot.
+
+NOTA OPERATIVA: Esta sesión ha sido larga. Se cierra formalmente con tag
+'cierre-sesion-b5-pendiente' para arrancar limpio en el próximo chat.
