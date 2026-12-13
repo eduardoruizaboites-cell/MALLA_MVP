@@ -3180,3 +3180,33 @@ connectToPeerAndCreateConversation en MainActivity.kt:616 NO queda huérfana
 
 COMPATIBILIDAD CONSIDERADA (R21): Android 11 + Android 16. Sin cambios de
 wire, schema, ni migración nueva. Solo manejo de error del builder de Room.
+
+── ENTRADA — 2026-12-13 (DATA: B4.2 — Room v19 + tablas criptográficas) ──
+Compilación: BUILD SUCCESSFUL (:app:assembleDebug).
+HEAD previo: 41ac9cf9 (fix(data): D9-corrección).
+
+QUÉ SE HIZO (B4.2):
+Se actualizó AppDatabase.kt a la versión 19 y se registraron los 3 nuevos
+componentes de persistencia criptográfica creados en B4.1:
+1. RatchetSessionEntity — persiste el estado del DoubleRatchet (exportedState como BLOB).
+2. OneTimePrekeyEntity — pool de prekeys X3DH (privKeyWrapped, pubKey, signature, consumed).
+3. IdentityDhEntity — almacena la clave IK_dh (split identity D5) y su firma.
+Se agregaron los DAOs correspondientes (RatchetSessionDao, OneTimePrekeyDao, IdentityDhDao)
+y se registró MIGRATION_18_19 en addMigrations.
+
+VERIFICACIÓN POST-EDICIÓN:
+- version = 19
+- 3 Entidades registradas en el @Database array.
+- 3 DAOs declarados como abstract fun.
+- MIGRATION_18_19 agregada a la lista de migraciones.
+- Archivo pasó de 143 a 158 líneas.
+- :app:assembleDebug: BUILD SUCCESSFUL in 2m 17s.
+
+DEUDAS ABIERTAS:
+- B4.3 (IdentityManager dual-path): PENDIENTE. Es el siguiente bloque.
+- Tests de migración (crear DB v18, migrar a v19, verificar schema): PENDIENTE.
+- La lógica de negocio para poblar estas tablas (desde DoubleRatchet y X3dh) se
+  conectará en B5 (wire integration) o en los ViewModels correspondientes.
+
+COMPATIBILIDAD CONSIDERADA (R21): Android 11 + Android 16. Room 2.6.1 maneja
+la migración BLOB sin problema. Tipos de datos nativos.

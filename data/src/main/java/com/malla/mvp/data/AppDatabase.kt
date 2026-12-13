@@ -13,6 +13,9 @@ import com.malla.mvp.data.dao.StoryDao
 import com.malla.mvp.data.dao.PollDao
 import com.malla.mvp.data.dao.IdentityDao
 import com.malla.mvp.data.dao.ContactDao
+import com.malla.mvp.data.dao.RatchetSessionDao
+import com.malla.mvp.data.dao.OneTimePrekeyDao
+import com.malla.mvp.data.dao.IdentityDhDao
 import com.malla.mvp.data.entity.ConversationEntity
 import com.malla.mvp.data.entity.MessageEntity
 import com.malla.mvp.data.entity.StoryEntity
@@ -21,7 +24,9 @@ import com.malla.mvp.data.entity.PollOptionEntity
 import com.malla.mvp.data.entity.UserIdentityEntity
 import com.malla.mvp.data.entity.ContactEntity
 import com.malla.mvp.data.entity.PollVoteEntity
-import java.io.File
+import com.malla.mvp.data.entity.RatchetSessionEntity
+import com.malla.mvp.data.entity.OneTimePrekeyEntity
+import com.malla.mvp.data.entity.IdentityDhEntity
 
 @Database(
     entities = [
@@ -32,9 +37,12 @@ import java.io.File
         PollOptionEntity::class,
         UserIdentityEntity::class,
         ContactEntity::class,
-        PollVoteEntity::class
+        PollVoteEntity::class,
+        RatchetSessionEntity::class,
+        OneTimePrekeyEntity::class,
+        IdentityDhEntity::class
     ],
-    version = 18,
+    version = 19,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -44,6 +52,9 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun pollDao(): PollDao
     abstract fun identityDao(): IdentityDao
     abstract fun contactDao(): ContactDao
+    abstract fun ratchetSessionDao(): RatchetSessionDao
+    abstract fun oneTimePrekeyDao(): OneTimePrekeyDao
+    abstract fun identityDhDao(): IdentityDhDao
 
     companion object {
         private const val SELF_CHAT_SQL_COLUMNS =
@@ -124,7 +135,11 @@ abstract class AppDatabase : RoomDatabase() {
                             AppDatabase::class.java,
                             "malla_database"
                         )
-                            .addMigrations(MIGRATION_1_2, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18)
+                            .addMigrations(
+                                MIGRATION_1_2, MIGRATION_13_14, MIGRATION_14_15,
+                                MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18,
+                                MIGRATION_18_19
+                            )
                             .addCallback(CALLBACK)
                             .build()
                             .also { INSTANCE = it }
