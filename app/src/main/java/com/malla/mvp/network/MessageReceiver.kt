@@ -12,6 +12,9 @@ import com.malla.mvp.data.entity.PollEntity
 import com.malla.mvp.data.entity.PollOptionEntity
 import com.malla.mvp.di.Injector
 import com.malla.mvp.identity.IdentityManager
+import com.malla.mvp.crypto.ChatCryptoManager
+import com.malla.mvp.core.crypto.x3dh.PrekeyBundle
+import android.util.Base64
 import com.malla.mvp.events.MallaEventBus
 import com.malla.mvp.network.BleTransport
 import com.malla.mvp.util.NotificationHelper
@@ -55,16 +58,46 @@ object MessageReceiver {
                     val extractedContent = json.optString("content", "")
                     val senderNameFromJson = json.optString("senderName", "").takeIf { it.isNotBlank() }
                     val seedFromJson = json.optInt("senderAvatarSeed", 0)
+                    var senderId = json.optString("senderId", json.optString("senderld", ""))
+                    if (senderId.isBlank() || senderId == "unknown") {
+                        senderId = json.optString("from", "")
+                    }
+                    if (senderId.isBlank()) {
+                        DiagnosticsLogger.log(TAG, "[WARN] Mensaje sin senderId válido: ${raw.take(80)}")
+                        return@collect
+                    }
+                    val cryptoType = json.optString("crypto_type", "plain")
+                    val rawContent = json.optString("content", "")
+
+                    // Procesar bundle_exchange (mensaje de control especial)
+                    if (json.optString("type") == "bundle_exchange") {
+                        try {
+                            val bundleBytes = Base64.decode(rawContent, Base64.NO_WRAP)
+                            val peerBundle = PrekeyBundle.deserialize(bundleBytes)
+                            ChatCryptoManager.savePeerBundle(context, senderId, peerBundle)
+                            DiagnosticsLogger.log(TAG, "[BUNDLE] Guardado bundle_exchange de $senderId")
+                        } catch (e: Exception) {
+                            DiagnosticsLogger.log(TAG, "[BUNDLE] Error parseando bundle_exchange de $senderId: ${e.message}")
+                        }
+                        return@collect  // No procesar como mensaje de chat
+                    }
+
+                    // Descifrar si es un mensaje cifrado (suspend)
+                    val decryptedContent = if (cryptoType != "plain" && rawContent.isNotBlank()) {
+                        val dec = ChatCryptoManager.decrypt(context, senderId, cryptoType, rawContent)
+                        dec ?: "[Error de descifrado: $cryptoType]"
+                    } else rawContent
+
                     meshMsg = MeshMessage(
-                        content = if (extractedContent.isNotBlank()) extractedContent else raw,
-                        senderId = json.optString("senderId", json.optString("senderld", "unknown")),
+                        content = if (decryptedContent.isNotBlank()) decryptedContent else raw,
+                        senderId = senderId,
                         timestamp = json.optLong("timestamp", System.currentTimeMillis()),
                         type = json.optString("type", "chat"),
                         messageId = json.optString("messageId", null),
                         senderName = senderNameFromJson,
                         senderAvatarSeed = seedFromJson
                     )
-                    DiagnosticsLogger.log(TAG, "BLE JSON recibido: senderId=${meshMsg.senderId}, content=${meshMsg.content.take(30)}")
+                    DiagnosticsLogger.log(TAG, "BLE JSON recibido: senderId=${meshMsg.senderId}, content=${meshMsg.content.take(30)} (crypto=$cryptoType)")
                 } catch (_: Exception) {
                     // Formato antiguo: sender|content
                     val parts = raw.split("|", limit = 2)

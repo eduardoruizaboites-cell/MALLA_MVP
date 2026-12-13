@@ -16,9 +16,10 @@ import com.malla.mvp.data.entity.*
         PollEntity::class, PollOptionEntity::class, UserIdentityEntity::class,
         ContactEntity::class, PollVoteEntity::class,
         RatchetSessionEntity::class, OneTimePrekeyEntity::class, IdentityDhEntity::class,
-        SignedPrekeyEntity::class
+        SignedPrekeyEntity::class,
+        PeerBundleEntity::class
     ],
-    version = 20,
+    version = 21,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -32,6 +33,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun oneTimePrekeyDao(): OneTimePrekeyDao
     abstract fun identityDhDao(): IdentityDhDao
     abstract fun signedPrekeyDao(): SignedPrekeyDao
+    abstract fun peerBundleDao(): PeerBundleDao
 
     companion object {
         private const val SELF_CHAT_SQL_COLUMNS =
@@ -109,7 +111,7 @@ abstract class AppDatabase : RoomDatabase() {
                             .addMigrations(
                                 MIGRATION_1_2, MIGRATION_13_14, MIGRATION_14_15,
                                 MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18,
-                                MIGRATION_18_19, MIGRATION_19_20
+                                MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21
                             )
                             .addCallback(CALLBACK)
                             .build()

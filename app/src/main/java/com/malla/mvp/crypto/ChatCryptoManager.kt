@@ -10,180 +10,275 @@ import com.malla.mvp.data.entity.OneTimePrekeyEntity
 import com.malla.mvp.data.entity.RatchetSessionEntity
 import com.malla.mvp.data.entity.SignedPrekeyEntity
 import com.malla.mvp.identity.IdentityManager
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.security.KeyFactory
 import java.security.PrivateKey
 import java.security.spec.PKCS8EncodedKeySpec
 
 object ChatCryptoManager {
     private const val TAG = "ChatCrypto"
-    private val activeRatchets = mutableMapOf<String, DoubleRatchet>()
 
-    // Helper para convertir bytes a PrivateKey sin usar DhKeyPair (que es internal en :core)
+    private val activeRatchets = mutableMapOf<String, DoubleRatchet>()
+    private val peerBundles = java.util.concurrent.ConcurrentHashMap<String, PrekeyBundle>()
+    private val bundleSentFlags = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    fun savePeerBundle(context: Context, contactId: String, bundle: PrekeyBundle) {
+        peerBundles[contactId] = bundle
+        try {
+            val db = AppDatabase.getInstance(context)
+            kotlinx.coroutines.runBlocking {
+                db?.peerBundleDao()?.insertOrUpdate(
+                    com.malla.mvp.data.entity.PeerBundleEntity(
+                        contactId = contactId,
+                        bundleBytes = bundle.serialize(),
+                        receivedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+            Log.d(TAG, "[BUNDLE] Guardado bundle de $contactId en memoria + Room")
+        } catch (e: Exception) {
+            Log.e(TAG, "[BUNDLE] Error persistiendo bundle: ${e.message}")
+        }
+    }
+
+    fun getPeerBundle(context: Context, contactId: String): PrekeyBundle? {
+        peerBundles[contactId]?.let { return it }
+        // Fallback a Room
+        return try {
+            val db = AppDatabase.getInstance(context)
+            val entity = kotlinx.coroutines.runBlocking { db?.peerBundleDao()?.getByContactId(contactId) }
+            if (entity != null) {
+                val bundle = PrekeyBundle.deserialize(entity.bundleBytes)
+                peerBundles[contactId] = bundle
+                Log.d(TAG, "[BUNDLE] Recuperado bundle de $contactId desde Room")
+                bundle
+            } else null
+        } catch (e: Exception) {
+            Log.e(TAG, "[BUNDLE] Error leyendo bundle de Room: ${e.message}")
+            null
+        }
+    }
+
+    fun hasPeerBundle(context: Context, contactId: String): Boolean {
+        if (peerBundles.containsKey(contactId)) return true
+        return getPeerBundle(context, contactId) != null
+    }
+
+    fun markBundleSent(contactId: String): Boolean {
+        return bundleSentFlags.putIfAbsent(contactId, true) == null
+    }
+
+    fun resetBundleSent(contactId: String) {
+        bundleSentFlags.remove(contactId)
+    }
+
     private fun bytesToPrivateKey(privBytes: ByteArray): PrivateKey {
         val kf = KeyFactory.getInstance("EC")
         return kf.generatePrivate(PKCS8EncodedKeySpec(privBytes))
     }
 
-    /**
-     * Genera o recupera el PrekeyBundle local desde Room.
-     */
-    fun getLocalPrekeyBundle(context: Context): PrekeyBundle? {
-        val db = AppDatabase.getInstance(context) ?: return null
-        val ikDhPub = IdentityManager.getDhPublicKeyBytes() ?: return null
-        val ikDhSig = IdentityManager.getDhSignature() ?: return null
+    suspend fun getLocalPrekeyBundle(context: Context): PrekeyBundle? = withContext(Dispatchers.IO) {
+        val db = AppDatabase.getInstance(context) ?: return@withContext null
+        val ikDhPub = IdentityManager.getDhPublicKeyBytes() ?: return@withContext null
+        val ikDhSig = IdentityManager.getDhSignature() ?: return@withContext null
         val ikSignPub = IdentityManager.getPublicKeyBase64()?.let {
             Base64.decode(it, Base64.NO_WRAP)
-        } ?: return null
+        } ?: return@withContext null
 
-        return runBlocking {
-            try {
-                var spkEntity = db.signedPrekeyDao().getLatest()
-                if (spkEntity == null) {
-                    val spkId = "spk-${System.currentTimeMillis()}"
-                    val spk = SignedPrekeyGenerator.generate(spkId, IdentityManager.getPrivateKey())
-                    val wrappedPriv = IdentityManager.wrapKey(spk.keyPair.private.encoded)
-                    spkEntity = SignedPrekeyEntity(
-                        spkId = spkId,
+        try {
+            var spkEntity = db.signedPrekeyDao().getLatest()
+            if (spkEntity == null) {
+                val spkId = "spk-${System.currentTimeMillis()}"
+                val spk = SignedPrekeyGenerator.generate(spkId, IdentityManager.getPrivateKey())
+                val wrappedPriv = IdentityManager.wrapKey(spk.keyPair.private.encoded)
+                spkEntity = SignedPrekeyEntity(
+                    spkId = spkId,
+                    privKeyWrapped = wrappedPriv,
+                    pubKeyBytes = spk.keyPair.public.encoded,
+                    signatureBytes = spk.signature,
+                    createdAt = System.currentTimeMillis()
+                )
+                db.signedPrekeyDao().insertOrUpdate(spkEntity)
+            }
+
+            var opkEntity = db.oneTimePrekeyDao().getUnconsumed(1).firstOrNull()
+            if (opkEntity == null) {
+                val opks = OneTimePrekeyGenerator.generate(100).map { opk ->
+                    val wrappedPriv = IdentityManager.wrapKey(opk.keyPair.private.encoded)
+                    OneTimePrekeyEntity(
+                        opkId = opk.opkId,
+                        spkId = spkEntity.spkId,
                         privKeyWrapped = wrappedPriv,
-                        pubKeyBytes = spk.keyPair.public.encoded,
-                        signatureBytes = spk.signature,
+                        pubKeyBytes = opk.keyPair.public.encoded,
+                        signatureBytes = ByteArray(0),
+                        consumed = false,
                         createdAt = System.currentTimeMillis()
                     )
-                    db.signedPrekeyDao().insertOrUpdate(spkEntity)
                 }
-
-                var opkEntity = db.oneTimePrekeyDao().getUnconsumed(1).firstOrNull()
-                if (opkEntity == null) {
-                    val opks = OneTimePrekeyGenerator.generate(100).map { opk ->
-                        val wrappedPriv = IdentityManager.wrapKey(opk.keyPair.private.encoded)
-                        OneTimePrekeyEntity(
-                            opkId = opk.opkId,
-                            spkId = spkEntity.spkId,
-                            privKeyWrapped = wrappedPriv,
-                            pubKeyBytes = opk.keyPair.public.encoded,
-                            signatureBytes = ByteArray(0),
-                            consumed = false,
-                            createdAt = System.currentTimeMillis()
-                        )
-                    }
-                    db.oneTimePrekeyDao().insertAll(opks)
-                    opkEntity = db.oneTimePrekeyDao().getUnconsumed(1).first()
-                }
-
-                PrekeyBundle(
-                    ikSignPub = ikSignPub,
-                    ikDhPub = ikDhPub,
-                    ikDhSig = ikDhSig,
-                    spkId = spkEntity.spkId,
-                    spkPub = spkEntity.pubKeyBytes,
-                    spkSig = spkEntity.signatureBytes,
-                    opkId = opkEntity.opkId,
-                    opkPub = opkEntity.pubKeyBytes
-                )
-            } catch (e: Exception) {
-                Log.e(TAG, "Error obteniendo PrekeyBundle de Room: ${e.message}", e)
-                null
+                db.oneTimePrekeyDao().insertAll(opks)
+                opkEntity = db.oneTimePrekeyDao().getUnconsumed(1).first()
             }
+
+            PrekeyBundle(
+                ikSignPub = ikSignPub,
+                ikDhPub = ikDhPub,
+                ikDhSig = ikDhSig,
+                spkId = spkEntity.spkId,
+                spkPub = spkEntity.pubKeyBytes,
+                spkSig = spkEntity.signatureBytes,
+                opkId = opkEntity.opkId,
+                opkPub = opkEntity.pubKeyBytes
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "[BUNDLE] Error: ${e.message}", e)
+            null
         }
     }
 
-    fun encrypt(context: Context, contactId: String, plaintext: String, peerBundle: PrekeyBundle?): Pair<String, String>? {
-        val db = AppDatabase.getInstance(context) ?: return null
-        val localIkDhPriv = try { IdentityManager.getDhPrivateKey() } catch (e: Exception) { return null }
+    suspend fun encrypt(context: Context, contactId: String, plaintext: String, peerBundle: PrekeyBundle?): Pair<String, String>? = withContext(Dispatchers.IO) {
+        val db = AppDatabase.getInstance(context) ?: return@withContext null
+        val localIkDhPriv = try {
+            IdentityManager.getDhPrivateKey()
+        } catch (e: Exception) {
+            Log.e(TAG, "[ENCRYPT] Sin IK_dh privada: ${e.message}")
+            return@withContext null
+        }
         val localIdentity = LocalDhIdentity(
-            ikDhPub = IdentityManager.getDhPublicKeyBytes() ?: return null,
-            ikDhSig = IdentityManager.getDhSignature() ?: return null
+            ikDhPub = IdentityManager.getDhPublicKeyBytes() ?: return@withContext null,
+            ikDhSig = IdentityManager.getDhSignature() ?: return@withContext null
         )
 
         var ratchet = activeRatchets[contactId]
-        var sessionEntity = runBlocking { db.ratchetSessionDao().getByContactId(contactId) }
+        var sessionEntity = db.ratchetSessionDao().getByContactId(contactId)
         if (ratchet == null && sessionEntity != null) {
             ratchet = DoubleRatchet.restoreState(sessionEntity.exportedState, contactId)
             activeRatchets[contactId] = ratchet
         }
 
         if (ratchet == null) {
-            if (peerBundle == null) return null
+            if (peerBundle == null) return@withContext null
             val x3dhResult = X3dh.initiator(localIkDhPriv, localIdentity, peerBundle)
-            if (x3dhResult !is X3dhInitiatorResult.Success) return null
-            
+            if (x3dhResult !is X3dhInitiatorResult.Success) return@withContext null
             ratchet = DoubleRatchet.initialize(x3dhResult.sessionKey, contactId, isInitiator = true)
             activeRatchets[contactId] = ratchet
             persistSession(db, contactId, ratchet, sessionEntity)
 
             val ratchetWire = ratchet.encrypt(plaintext)
             val initB64 = Base64.encodeToString(x3dhResult.message.serialize(), Base64.NO_WRAP)
-            return "x3dh_init" to "$initB64|$ratchetWire"
+            return@withContext "x3dh_init" to "$initB64|$ratchetWire"
         }
 
         val ratchetWire = ratchet.encrypt(plaintext)
         persistSession(db, contactId, ratchet, sessionEntity)
-        return "chat" to ratchetWire
+        return@withContext "chat" to ratchetWire
     }
 
-    fun decrypt(context: Context, contactId: String, type: String, content: String): String? {
-        val db = AppDatabase.getInstance(context) ?: return null
-        val localIkDhPriv = try { IdentityManager.getDhPrivateKey() } catch (e: Exception) { return null }
-        val peerIkSignPub = runBlocking {
-            db.contactDao().getById(contactId)?.publicKey?.let { Base64.decode(it, Base64.NO_WRAP) }
-        } ?: return null
+    suspend fun decrypt(context: Context, contactId: String, type: String, content: String): String? = withContext(Dispatchers.IO) {
+        val db = AppDatabase.getInstance(context) ?: run {
+            Log.e(TAG, "[DECRYPT] DB nula")
+            return@withContext null
+        }
+        val localIkDhPriv = try {
+            IdentityManager.getDhPrivateKey()
+        } catch (e: Exception) {
+            Log.e(TAG, "[DECRYPT] Sin IK_dh privada: ${e.message}")
+            return@withContext null
+        }
+        val contactEntity = db.contactDao().getById(contactId)
+        if (contactEntity == null) {
+            Log.e(TAG, "[DECRYPT] Contacto $contactId NO encontrado en DB")
+            return@withContext null
+        }
+        Log.d(TAG, "[DECRYPT] Contacto $contactId publicKey.length=${contactEntity.publicKey.length}")
+        val peerIkSignPub = try {
+            Base64.decode(contactEntity.publicKey, Base64.NO_WRAP)
+        } catch (e: Exception) {
+            Log.e(TAG, "[DECRYPT] Error decodificando publicKey de $contactId: ${e.message}")
+            return@withContext null
+        }
+        Log.d(TAG, "[DECRYPT] peerIkSignPub size=${peerIkSignPub.size}")
 
         var ratchet = activeRatchets[contactId]
-        var sessionEntity = runBlocking { db.ratchetSessionDao().getByContactId(contactId) }
+        var sessionEntity = db.ratchetSessionDao().getByContactId(contactId)
         if (ratchet == null && sessionEntity != null) {
             ratchet = DoubleRatchet.restoreState(sessionEntity.exportedState, contactId)
             activeRatchets[contactId] = ratchet
         }
 
         if (type == "x3dh_init") {
-            return try {
+            return@withContext try {
+                Log.d(TAG, "[X3DH:RESP] Iniciando para $contactId, content.length=${content.length}")
                 val parts = content.split("|", limit = 2)
-                if (parts.size != 2) return null
+                Log.d(TAG, "[X3DH:RESP] split parts.size=${parts.size}")
+                if (parts.size != 2) {
+                    Log.e(TAG, "[X3DH:RESP] Formato inválido: ${content.take(50)}")
+                    return@withContext null
+                }
                 val initBytes = Base64.decode(parts[0], Base64.NO_WRAP)
                 val ratchetWire = parts[1]
                 val initMsg = X3dhInitiationMessage.deserialize(initBytes)
+                Log.d(TAG, "[X3DH:RESP] initMsg spkId=${initMsg.spkId}, opkId=${initMsg.opkId}, ikDhPub.size=${initMsg.ikDhPub.size}")
 
-                // Buscar SPK y OPK en Room usando la función helper local
-                val spkEntity = runBlocking { db.signedPrekeyDao().getById(initMsg.spkId) } ?: return null
+                val spkEntity = db.signedPrekeyDao().getById(initMsg.spkId)
+                if (spkEntity == null) {
+                    Log.e(TAG, "[X3DH:RESP] SPK ${initMsg.spkId} NO encontrada en DB")
+                    val allSpks = db.signedPrekeyDao().getLatest()
+                    Log.e(TAG, "[X3DH:RESP] SPK disponible: ${allSpks?.spkId ?: "NINGUNA"}")
+                    return@withContext null
+                }
+                Log.d(TAG, "[X3DH:RESP] SPK encontrada: ${spkEntity.spkId}")
                 val spkPriv = bytesToPrivateKey(IdentityManager.unwrapKey(spkEntity.privKeyWrapped))
 
                 var opkPriv: PrivateKey? = null
                 if (initMsg.opkId != null) {
-                    val opkEntity = runBlocking { db.oneTimePrekeyDao().getUnconsumed(100).find { it.opkId == initMsg.opkId } }
+                    val opkEntity = db.oneTimePrekeyDao().getUnconsumed(100).find { it.opkId == initMsg.opkId }
                     if (opkEntity != null) {
                         opkPriv = bytesToPrivateKey(IdentityManager.unwrapKey(opkEntity.privKeyWrapped))
-                        runBlocking { db.oneTimePrekeyDao().markConsumed(opkEntity.opkId) }
+                        db.oneTimePrekeyDao().markConsumed(opkEntity.opkId)
+                        Log.d(TAG, "[X3DH:RESP] OPK ${opkEntity.opkId} consumida")
+                    } else {
+                        Log.w(TAG, "[X3DH:RESP] OPK ${initMsg.opkId} NO encontrada — sin DH4")
                     }
                 }
 
                 val x3dhResult = X3dh.responder(localIkDhPriv, spkPriv, opkPriv, initMsg, peerIkSignPub)
-                if (x3dhResult !is X3dhResult.Success) return null
+                if (x3dhResult !is X3dhResult.Success) {
+                    Log.e(TAG, "[X3DH:RESP] X3dh.responder FALLÓ: $x3dhResult")
+                    return@withContext null
+                }
+                Log.d(TAG, "[X3DH:RESP] X3dh.responder OK para $contactId")
 
                 ratchet = DoubleRatchet.initialize(x3dhResult.sessionKey, contactId, isInitiator = false)
                 activeRatchets[contactId] = ratchet
                 persistSession(db, contactId, ratchet, sessionEntity)
 
-                ratchet.decrypt(ratchetWire)
+                val plaintext = ratchet.decrypt(ratchetWire)
+                Log.d(TAG, "[X3DH:RESP] Descifrado OK: ${plaintext.take(30)}")
+                plaintext
             } catch (e: Exception) {
-                Log.e(TAG, "Error descifrando x3dh_init: ${e.message}", e)
+                Log.e(TAG, "[X3DH:RESP] EXCEPCIÓN: ${e.message}", e)
                 null
             }
         }
 
-        if (ratchet == null) return null
+        if (ratchet == null) {
+            Log.e(TAG, "[DECRYPT] Sin sesión para $contactId")
+            return@withContext null
+        }
 
-        return try {
+        try {
             val plaintext = ratchet.decrypt(content)
             persistSession(db, contactId, ratchet, sessionEntity)
+            Log.d(TAG, "[DECRYPT] Chat OK: ${plaintext.take(30)}")
             plaintext
         } catch (e: Exception) {
-            Log.e(TAG, "Error descifrando chat de $contactId: ${e.message}", e)
+            Log.e(TAG, "[DECRYPT] EXCEPCIÓN: ${e.message}", e)
             null
         }
     }
 
-    private fun persistSession(db: AppDatabase, contactId: String, ratchet: DoubleRatchet, existing: RatchetSessionEntity?) {
+    private suspend fun persistSession(db: AppDatabase, contactId: String, ratchet: DoubleRatchet, existing: RatchetSessionEntity?) {
         val now = System.currentTimeMillis()
         val entity = RatchetSessionEntity(
             contactId = contactId,
@@ -191,6 +286,6 @@ object ChatCryptoManager {
             createdAt = existing?.createdAt ?: now,
             lastUsedAt = now
         )
-        runBlocking { db.ratchetSessionDao().insertOrUpdate(entity) }
+        db.ratchetSessionDao().insertOrUpdate(entity)
     }
 }

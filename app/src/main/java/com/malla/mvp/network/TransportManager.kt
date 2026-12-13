@@ -3,6 +3,9 @@ import com.malla.mvp.data.entity.MeshMessage
 
 import com.malla.mvp.core.engine.DiagnosticsLogger
 import com.malla.mvp.identity.IdentityManager
+import com.malla.mvp.crypto.ChatCryptoManager
+import com.malla.mvp.core.crypto.x3dh.PrekeyBundle
+import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
@@ -43,6 +46,37 @@ object TransportManager {
     }
 
     suspend fun send(contactId: String, message: MeshMessage): Boolean = withContext(Dispatchers.IO) {
+        val context = com.malla.mvp.App.context
+
+        // Enviar bundle_exchange SOLO UNA VEZ por contacto (flag atómico)
+        if (context != null && ChatCryptoManager.markBundleSent(contactId)) {
+            try {
+                val ctx = com.malla.mvp.App.context
+                if (ctx != null) {
+                    val bundle = ChatCryptoManager.getLocalPrekeyBundle(ctx)
+                    if (bundle != null) {
+                        val bundlePayload = org.json.JSONObject().apply {
+                            put("senderId", IdentityManager.getIdentityId())
+                            put("type", "bundle_exchange")
+                            put("content", Base64.encodeToString(bundle.serialize(), Base64.NO_WRAP))
+                            put("timestamp", System.currentTimeMillis())
+                        }.toString().toByteArray(Charsets.UTF_8)
+                        val nearby = ProximityEngine.nearbyUsers.value.firstOrNull { it.userId == contactId }
+                        val device = nearby?.bluetoothDevice ?: BleManager.foundBluetoothDevices.value.firstOrNull()
+                        if (device != null) {
+                            // Delay 200ms para no saturar el buffer BLE
+                            kotlinx.coroutines.delay(200)
+                            BleManager.connectAndWriteData(device, BleManager.MESSAGE_CHAR_UUID, bundlePayload)
+                            DiagnosticsLogger.log(TAG, "[BUNDLE] Enviado bundle_exchange a $contactId (única vez)")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                DiagnosticsLogger.log(TAG, "[BUNDLE] Error enviando bundle_exchange: ${e.message}")
+            }
+            // NO resetear el flag — solo se envía una vez por contacto
+        }
+
         val tcpConnected = NetworkService.isContactConnected(contactId)
         DiagnosticsLogger.log(TAG, "Enviando mensaje a $contactId; TCP conectado=$tcpConnected")
 
@@ -77,12 +111,29 @@ object TransportManager {
 
         // 2. BLE broadcast como fallback (mesh sin infraestructura)
         try {
+            val context = com.malla.mvp.App.context
+            val peerBundle = if (context != null) ChatCryptoManager.getPeerBundle(context, contactId) else null
+            
+            // Solo cifrar mensajes de tipo "chat"
+            val cryptoResult = if (context != null && peerBundle != null && message.type == "chat") {
+                kotlinx.coroutines.runBlocking {
+                    ChatCryptoManager.encrypt(context, contactId, message.content, peerBundle)
+                }
+            } else null
+
             val payload = org.json.JSONObject().apply {
                 put("senderId", message.senderId)
-                put("content", message.content)
+                if (cryptoResult != null) {
+                    put("content", cryptoResult.second)
+                    put("crypto_type", cryptoResult.first)
+                } else {
+                    put("content", message.content)
+                    put("crypto_type", "plain")
+                }
                 put("messageId", message.messageId ?: "")
                 put("type", message.type ?: "chat")
                 put("timestamp", message.timestamp)
+                // El bundle ya NO se adjunta aquí. Se envía en un mensaje bundle_exchange separado.
             }.toString().toByteArray(Charsets.UTF_8)
             DiagnosticsLogger.log(TAG, "Intentando enviar por BLE: ${message.content.take(30)}")
             var sentBle = false
