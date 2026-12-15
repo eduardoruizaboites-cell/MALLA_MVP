@@ -3498,3 +3498,25 @@ DEUDA ABIERTA:
 - Bug E (BleManager cola/backoff): sigue, es Fase 2.
 - Bug F (selección de device por firstOrNull): sigue, es Fase 3.
 ──────────────────────────────
+
+── ENTRADA — 2026-12-15 (HOTFIX v2 — Re-instrumentación sin recursión tras crash Cubot) ──
+Compilación: BUILD SUCCESSFUL.
+HEAD previo: 7837fda4 (instrumentación defectuosa — recursión infinita en logD).
+QUÉ SE HIZO:
+- Revertida la instrumentación defectuosa (commit 7837fda4) restaurando ChatCryptoManager.kt
+  desde ede4a328 (Fase 1.2a limpia). Backups /tmp estaban perdidos (Codespaces recicla /tmp).
+  Se usó git show para restaurar la versión correcta desde el historial.
+- Re-instrumentación con orden correcto:
+  1. Reemplazo de Log.*(TAG,) en el cuerpo PRIMERO.
+  2. Helpers logD/logE/logW DESPUÉS, usando android.util.Log.* (fully-qualified)
+     para que nunca colisionen con futuras re-instrumentaciones.
+- Verificación anti-recursión explícita: logD(logD( = 0, android.util.Log.* = 4 (3 helpers + 1 import).
+VERIFICACIÓN DE DEVICE (2026-12-15, sesión previa con commit 7837fda4):
+- Bug StackOverflowError confirmado en Cubot al procesar bundle_exchange.
+- Causa raíz identificada: el script de instrumentación anterior hizo c.replace('Log.d(TAG, ', 'logD(')
+  sobre el archivo con helpers ya insertados → helper logD() se llamó a sí mismo infinitamente.
+- Fase 1.1 confirmada: Xiaomi NO envió plaintext, encoló [SEND] crypto=FALLBACK_QUEUED.
+DEUDA ABIERTA:
+- Re-verificar en device con el APK del fix (el crash NO debe reaparecer, instrumentación OK).
+- Bug E (GATT congestionado en Cubot) pendiente para Fase 2.
+──────────────────────────────

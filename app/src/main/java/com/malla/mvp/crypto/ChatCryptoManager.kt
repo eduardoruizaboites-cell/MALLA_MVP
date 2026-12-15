@@ -21,15 +21,15 @@ object ChatCryptoManager {
     private const val TAG = "ChatCrypto"
 
     private fun logD(msg: String) {
-        logD(msg)
+        android.util.Log.d(TAG, msg)
         DiagnosticsLogger.log(TAG, msg)
     }
     private fun logE(msg: String, e: Throwable? = null) {
-        if (e != null) logE(msg, e) else logE(msg)
+        if (e != null) android.util.Log.e(TAG, msg, e) else android.util.Log.e(TAG, msg)
         DiagnosticsLogger.log(TAG, msg)
     }
     private fun logW(msg: String) {
-        logW(msg)
+        android.util.Log.w(TAG, msg)
         DiagnosticsLogger.log(TAG, msg)
     }
 
