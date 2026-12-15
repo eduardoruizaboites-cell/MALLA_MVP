@@ -183,26 +183,34 @@ object TransportManager {
                 updateStatus(TransportStatus.BLE_CONNECTED, "BLE")
                 return@withContext true
             }
+            if (cryptoResult?.first == "x3dh_init") {
+                DiagnosticsLogger.log(TAG, "[RATCHET] Envío x3dh_init falló. Reset para $contactId.")
+                ChatCryptoManager.resetRatchet(contactId)
+            }
         } catch (e: Exception) {
             DiagnosticsLogger.log(TAG, "Error BLE: ${e.message}")
         }
 
-        // 3. Intentar Wi-Fi Direct broadcast
-        try {
-            val wfdPayload = org.json.JSONObject().apply {
-                put("senderId", message.senderId)
-                put("content", message.content)
-                put("messageId", message.messageId ?: "")
-                put("type", message.type ?: "chat")
-                put("timestamp", message.timestamp)
-            }.toString()
-            val sentWfd = WifiDirectManager.broadcast(wfdPayload)
-            if (sentWfd) {
-                updateStatus(TransportStatus.WIFI_DIRECT_CONNECTED, "Wi-Fi Direct")
-                return@withContext true
+        // 3. Wi-Fi Direct SOLO para mensajes de control (chat NO: WiFi Direct envía plaintext)
+        if (message.type != "chat") {
+            try {
+                val wfdPayload = org.json.JSONObject().apply {
+                    put("senderId", message.senderId)
+                    put("content", message.content)
+                    put("messageId", message.messageId ?: "")
+                    put("type", message.type ?: "chat")
+                    put("timestamp", message.timestamp)
+                }.toString()
+                val sentWfd = WifiDirectManager.broadcast(wfdPayload)
+                if (sentWfd) {
+                    updateStatus(TransportStatus.WIFI_DIRECT_CONNECTED, "Wi-Fi Direct")
+                    return@withContext true
+                }
+            } catch (e: Exception) {
+                DiagnosticsLogger.log(TAG, "Error Wi-Fi Direct: ${e.message}")
             }
-        } catch (e: Exception) {
-            DiagnosticsLogger.log(TAG, "Error Wi-Fi Direct: ${e.message}")
+        } else {
+            DiagnosticsLogger.log(TAG, "Wi-Fi Direct omitido para chat (envía plaintext)")
         }
 
         // 4. Sin canal activo en el momento: NetworkService lo deja en su cola

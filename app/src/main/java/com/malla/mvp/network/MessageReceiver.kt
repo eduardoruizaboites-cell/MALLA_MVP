@@ -82,12 +82,12 @@ object MessageReceiver {
                         return@collect  // No procesar como mensaje de chat
                     }
 
-                    // FIX 1.1b: Si nos piden el bundle, lo reenviamos reseteando el flag
+                    // FIX 1.1b + 1.2a: bundle_request → reset flag Y ratchet (peer desincronizado)
                     if (json.optString("type") == "bundle_request") {
-                        DiagnosticsLogger.log(TAG, "[BUNDLE] Recibido bundle_request de $senderId. Reseteando flag y reenviando.")
+                        DiagnosticsLogger.log(TAG, "[BUNDLE] Recibido bundle_request de $senderId. Reseteando flag, ratchet y reenviando.")
                         ChatCryptoManager.resetBundleSent(senderId)
-                        val fakeMsg = MeshMessage(content = "", senderId = senderId, timestamp = 0L, type = "read_all")
-                        // Reutilizamos el enviador del TransportManager (que enviará el bundle por el flag reseteado)
+                        ChatCryptoManager.resetRatchet(senderId)
+                        val fakeMsg = MeshMessage(content = "", senderId = IdentityManager.getIdentityId(), timestamp = 0L, type = "read_all")
                         TransportManager.send(senderId, fakeMsg)
                         return@collect
                     }

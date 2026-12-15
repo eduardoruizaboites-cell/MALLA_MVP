@@ -3451,3 +3451,50 @@ DEUDA ABIERTA (siguiente sesión):
 - Verificación en device (Xiaomi + Cubot) con ADB logcat para confirmar que I1 e I3 se cumplen.
 - Bug E: BleManager (cola de escritura en API 34+) y Bug B (reintentos de bundle).
 ──────────────────────────────
+
+── ENTRADA — 2026-12-15 (FASE 1.2a — Desincronización Ratchet + Fallback peerIkSignPub) ──
+Compilación: BUILD SUCCESSFUL (:app:assembleDebug in 33s).
+HEAD previo: 88814cd5 (Fase 1.1 — blindaje de seguridad).
+Basado en: logs de device del 2026-12-15 (Xiaomi API 30 + Cubot API 36).
+
+DIAGNÓSTICO DE LOS LOGS (hechos verificados):
+- Fase 1.1 funcionó en device: I1 (no plaintext) e I3 (no errores en DB) verificados.
+  * Xiaomi 00:48:02: [SEND] crypto=FALLBACK_QUEUED (correcto, sin bundle)
+  * Xiaomi 00:49:23: [DECRYPT:FAIL] con bundle_request automático
+  * Cubot 00:49:22: [BUNDLE] Recibido bundle_request → reset y reenvío
+- Pero ningún mensaje llegó. 3 causas raíz:
+  1. Ratchet desincronizado: Cubot persistió ratchet en Room antes de que su
+     x3dh_init saliera por BLE (que falló por congestión GATT). El retry siguiente
+     envió "v2: chat" en lugar de "x3dh_init", que Xiaomi no podía entender.
+  2. ContactEntity.publicKey vacío en Cubot: el ACCEPT (161B) no lleva pubkey
+     (demasiado chico para 124 chars). Contacto queda sin publicKey, y
+     X3dh.responder verifica ikDhSig con bytes vacíos → siempre falla.
+  3. Bug E (conocido): congestión GATT en Cubot API 36. Pospuesto a Fase 2.
+
+QUÉ SE HIZO (Fase 1.2a):
+1. ChatCryptoManager.kt (4 cambios):
+   - Nuevo: forceResetSet (ConcurrentHashMap.newKeySet) + fun resetRatchet(contactId)
+     que borra activeRatchets[contactId] y marca forceResetSet.
+   - encrypt(): lee forceResetSet al inicio. Si forceReset=true: sessionEntity=null
+     (no restaura desde Room). Si init exitoso: forceResetSet.remove(contactId).
+   - decrypt(): fallback a peer_bundle.ikSignPub si ContactEntity.publicKey está vacío.
+2. MessageReceiver.kt (cambios 1.2a, ya estaban aplicados):
+   - Handler bundle_request: además de resetBundleSent, llama ChatCryptoManager.resetRatchet.
+   - fakeMsg usa senderId = IdentityManager.getIdentityId() (evita self-echo).
+3. TransportManager.kt (2 cambios):
+   - Si x3dh_init falla en BLE (sentBle=false): llama ChatCryptoManager.resetRatchet(contactId).
+     El retry regenera un x3dh_init fresco (no un v2: chat huérfano).
+   - WiFi Direct guard: if (message.type != "chat") — chat nunca sale por WFD
+     (envía plaintext sin cifrar).
+
+VERIFICADO:
+- BUILD SUCCESSFUL in 33s.
+- 3 archivos: CCM (29 líneas), MR (8), TM (38).
+- Verificación grep: todos los cambios presentes.
+
+DEUDA ABIERTA:
+- Verificación en device con ADB logcat: confirmar que Xiaomi ↔ Cubot entregan
+  mensajes cifrados end-to-end con los fixes de 1.2a.
+- Bug E (BleManager cola/backoff): sigue, es Fase 2.
+- Bug F (selección de device por firstOrNull): sigue, es Fase 3.
+──────────────────────────────

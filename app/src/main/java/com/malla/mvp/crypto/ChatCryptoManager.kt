@@ -73,6 +73,14 @@ object ChatCryptoManager {
         bundleSentFlags.remove(contactId)
     }
 
+    private val forceResetSet: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    fun resetRatchet(contactId: String) {
+        activeRatchets.remove(contactId)
+        forceResetSet.add(contactId)
+        Log.d(TAG, "[RATCHET] Reset programado para $contactId")
+    }
+
     private fun bytesToPrivateKey(privBytes: ByteArray): PrivateKey {
         val kf = KeyFactory.getInstance("EC")
         return kf.generatePrivate(PKCS8EncodedKeySpec(privBytes))
@@ -149,8 +157,10 @@ object ChatCryptoManager {
             ikDhSig = IdentityManager.getDhSignature() ?: return@withContext null
         )
 
+        val forceReset = forceResetSet.contains(contactId)
+        if (forceReset) activeRatchets.remove(contactId)
         var ratchet = activeRatchets[contactId]
-        var sessionEntity = db.ratchetSessionDao().getByContactId(contactId)
+        var sessionEntity = if (forceReset) null else db.ratchetSessionDao().getByContactId(contactId)
         if (ratchet == null && sessionEntity != null) {
             ratchet = DoubleRatchet.restoreState(sessionEntity.exportedState, contactId)
             activeRatchets[contactId] = ratchet
@@ -163,6 +173,7 @@ object ChatCryptoManager {
             ratchet = DoubleRatchet.initialize(x3dhResult.sessionKey, contactId, isInitiator = true)
             activeRatchets[contactId] = ratchet
             persistSession(db, contactId, ratchet, sessionEntity)
+            forceResetSet.remove(contactId)
 
             val ratchetWire = ratchet.encrypt(plaintext)
             val initB64 = Base64.encodeToString(x3dhResult.message.serialize(), Base64.NO_WRAP)
@@ -191,11 +202,21 @@ object ChatCryptoManager {
             return@withContext null
         }
         Log.d(TAG, "[DECRYPT] Contacto $contactId publicKey.length=${contactEntity.publicKey.length}")
-        val peerIkSignPub = try {
-            Base64.decode(contactEntity.publicKey, Base64.NO_WRAP)
+        var peerIkSignPub: ByteArray = try {
+            if (contactEntity.publicKey.isNullOrEmpty()) ByteArray(0) else Base64.decode(contactEntity.publicKey, Base64.NO_WRAP)
         } catch (e: Exception) {
             Log.e(TAG, "[DECRYPT] Error decodificando publicKey de $contactId: ${e.message}")
-            return@withContext null
+            ByteArray(0)
+        }
+        if (peerIkSignPub.isEmpty()) {
+            val bundle = getPeerBundle(context, contactId)
+            if (bundle != null && bundle.ikSignPub.isNotEmpty()) {
+                Log.d(TAG, "[DECRYPT] contact.publicKey vacía; usando peer_bundle.ikSignPub")
+                peerIkSignPub = bundle.ikSignPub
+            } else {
+                Log.e(TAG, "[DECRYPT] contact.publicKey vacía y sin peer_bundle")
+                return@withContext null
+            }
         }
         Log.d(TAG, "[DECRYPT] peerIkSignPub size=${peerIkSignPub.size}")
 
