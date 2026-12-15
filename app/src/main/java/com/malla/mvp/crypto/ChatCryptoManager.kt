@@ -15,9 +15,23 @@ import kotlinx.coroutines.withContext
 import java.security.KeyFactory
 import java.security.PrivateKey
 import java.security.spec.PKCS8EncodedKeySpec
+import com.malla.mvp.core.engine.DiagnosticsLogger
 
 object ChatCryptoManager {
     private const val TAG = "ChatCrypto"
+
+    private fun logD(msg: String) {
+        logD(msg)
+        DiagnosticsLogger.log(TAG, msg)
+    }
+    private fun logE(msg: String, e: Throwable? = null) {
+        if (e != null) logE(msg, e) else logE(msg)
+        DiagnosticsLogger.log(TAG, msg)
+    }
+    private fun logW(msg: String) {
+        logW(msg)
+        DiagnosticsLogger.log(TAG, msg)
+    }
 
     private val activeRatchets = mutableMapOf<String, DoubleRatchet>()
     private val peerBundles = java.util.concurrent.ConcurrentHashMap<String, PrekeyBundle>()
@@ -36,9 +50,9 @@ object ChatCryptoManager {
                     )
                 )
             }
-            Log.d(TAG, "[BUNDLE] Guardado bundle de $contactId en memoria + Room")
+            logD("[BUNDLE] Guardado bundle de $contactId en memoria + Room")
         } catch (e: Exception) {
-            Log.e(TAG, "[BUNDLE] Error persistiendo bundle: ${e.message}")
+            logE("[BUNDLE] Error persistiendo bundle: ${e.message}")
         }
     }
 
@@ -51,11 +65,11 @@ object ChatCryptoManager {
             if (entity != null) {
                 val bundle = PrekeyBundle.deserialize(entity.bundleBytes)
                 peerBundles[contactId] = bundle
-                Log.d(TAG, "[BUNDLE] Recuperado bundle de $contactId desde Room")
+                logD("[BUNDLE] Recuperado bundle de $contactId desde Room")
                 bundle
             } else null
         } catch (e: Exception) {
-            Log.e(TAG, "[BUNDLE] Error leyendo bundle de Room: ${e.message}")
+            logE("[BUNDLE] Error leyendo bundle de Room: ${e.message}")
             null
         }
     }
@@ -78,7 +92,7 @@ object ChatCryptoManager {
     fun resetRatchet(contactId: String) {
         activeRatchets.remove(contactId)
         forceResetSet.add(contactId)
-        Log.d(TAG, "[RATCHET] Reset programado para $contactId")
+        logD("[RATCHET] Reset programado para $contactId")
     }
 
     private fun bytesToPrivateKey(privBytes: ByteArray): PrivateKey {
@@ -139,7 +153,7 @@ object ChatCryptoManager {
                 opkPub = opkEntity.pubKeyBytes
             )
         } catch (e: Exception) {
-            Log.e(TAG, "[BUNDLE] Error: ${e.message}", e)
+            logE("[BUNDLE] Error: ${e.message}", e)
             null
         }
     }
@@ -149,7 +163,7 @@ object ChatCryptoManager {
         val localIkDhPriv = try {
             IdentityManager.getDhPrivateKey()
         } catch (e: Exception) {
-            Log.e(TAG, "[ENCRYPT] Sin IK_dh privada: ${e.message}")
+            logE("[ENCRYPT] Sin IK_dh privada: ${e.message}")
             return@withContext null
         }
         val localIdentity = LocalDhIdentity(
@@ -187,38 +201,38 @@ object ChatCryptoManager {
 
     suspend fun decrypt(context: Context, contactId: String, type: String, content: String): String? = withContext(Dispatchers.IO) {
         val db = AppDatabase.getInstance(context) ?: run {
-            Log.e(TAG, "[DECRYPT] DB nula")
+            logE("[DECRYPT] DB nula")
             return@withContext null
         }
         val localIkDhPriv = try {
             IdentityManager.getDhPrivateKey()
         } catch (e: Exception) {
-            Log.e(TAG, "[DECRYPT] Sin IK_dh privada: ${e.message}")
+            logE("[DECRYPT] Sin IK_dh privada: ${e.message}")
             return@withContext null
         }
         val contactEntity = db.contactDao().getById(contactId)
         if (contactEntity == null) {
-            Log.e(TAG, "[DECRYPT] Contacto $contactId NO encontrado en DB")
+            logE("[DECRYPT] Contacto $contactId NO encontrado en DB")
             return@withContext null
         }
-        Log.d(TAG, "[DECRYPT] Contacto $contactId publicKey.length=${contactEntity.publicKey.length}")
+        logD("[DECRYPT] Contacto $contactId publicKey.length=${contactEntity.publicKey.length}")
         var peerIkSignPub: ByteArray = try {
             if (contactEntity.publicKey.isNullOrEmpty()) ByteArray(0) else Base64.decode(contactEntity.publicKey, Base64.NO_WRAP)
         } catch (e: Exception) {
-            Log.e(TAG, "[DECRYPT] Error decodificando publicKey de $contactId: ${e.message}")
+            logE("[DECRYPT] Error decodificando publicKey de $contactId: ${e.message}")
             ByteArray(0)
         }
         if (peerIkSignPub.isEmpty()) {
             val bundle = getPeerBundle(context, contactId)
             if (bundle != null && bundle.ikSignPub.isNotEmpty()) {
-                Log.d(TAG, "[DECRYPT] contact.publicKey vacía; usando peer_bundle.ikSignPub")
+                logD("[DECRYPT] contact.publicKey vacía; usando peer_bundle.ikSignPub")
                 peerIkSignPub = bundle.ikSignPub
             } else {
-                Log.e(TAG, "[DECRYPT] contact.publicKey vacía y sin peer_bundle")
+                logE("[DECRYPT] contact.publicKey vacía y sin peer_bundle")
                 return@withContext null
             }
         }
-        Log.d(TAG, "[DECRYPT] peerIkSignPub size=${peerIkSignPub.size}")
+        logD("[DECRYPT] peerIkSignPub size=${peerIkSignPub.size}")
 
         var ratchet = activeRatchets[contactId]
         var sessionEntity = db.ratchetSessionDao().getByContactId(contactId)
@@ -229,26 +243,26 @@ object ChatCryptoManager {
 
         if (type == "x3dh_init") {
             return@withContext try {
-                Log.d(TAG, "[X3DH:RESP] Iniciando para $contactId, content.length=${content.length}")
+                logD("[X3DH:RESP] Iniciando para $contactId, content.length=${content.length}")
                 val parts = content.split("|", limit = 2)
-                Log.d(TAG, "[X3DH:RESP] split parts.size=${parts.size}")
+                logD("[X3DH:RESP] split parts.size=${parts.size}")
                 if (parts.size != 2) {
-                    Log.e(TAG, "[X3DH:RESP] Formato inválido: ${content.take(50)}")
+                    logE("[X3DH:RESP] Formato inválido: ${content.take(50)}")
                     return@withContext null
                 }
                 val initBytes = Base64.decode(parts[0], Base64.NO_WRAP)
                 val ratchetWire = parts[1]
                 val initMsg = X3dhInitiationMessage.deserialize(initBytes)
-                Log.d(TAG, "[X3DH:RESP] initMsg spkId=${initMsg.spkId}, opkId=${initMsg.opkId}, ikDhPub.size=${initMsg.ikDhPub.size}")
+                logD("[X3DH:RESP] initMsg spkId=${initMsg.spkId}, opkId=${initMsg.opkId}, ikDhPub.size=${initMsg.ikDhPub.size}")
 
                 val spkEntity = db.signedPrekeyDao().getById(initMsg.spkId)
                 if (spkEntity == null) {
-                    Log.e(TAG, "[X3DH:RESP] SPK ${initMsg.spkId} NO encontrada en DB")
+                    logE("[X3DH:RESP] SPK ${initMsg.spkId} NO encontrada en DB")
                     val allSpks = db.signedPrekeyDao().getLatest()
-                    Log.e(TAG, "[X3DH:RESP] SPK disponible: ${allSpks?.spkId ?: "NINGUNA"}")
+                    logE("[X3DH:RESP] SPK disponible: ${allSpks?.spkId ?: "NINGUNA"}")
                     return@withContext null
                 }
-                Log.d(TAG, "[X3DH:RESP] SPK encontrada: ${spkEntity.spkId}")
+                logD("[X3DH:RESP] SPK encontrada: ${spkEntity.spkId}")
                 val spkPriv = bytesToPrivateKey(IdentityManager.unwrapKey(spkEntity.privKeyWrapped))
 
                 var opkPriv: PrivateKey? = null
@@ -257,44 +271,44 @@ object ChatCryptoManager {
                     if (opkEntity != null) {
                         opkPriv = bytesToPrivateKey(IdentityManager.unwrapKey(opkEntity.privKeyWrapped))
                         db.oneTimePrekeyDao().markConsumed(opkEntity.opkId)
-                        Log.d(TAG, "[X3DH:RESP] OPK ${opkEntity.opkId} consumida")
+                        logD("[X3DH:RESP] OPK ${opkEntity.opkId} consumida")
                     } else {
-                        Log.w(TAG, "[X3DH:RESP] OPK ${initMsg.opkId} NO encontrada — sin DH4")
+                        logW("[X3DH:RESP] OPK ${initMsg.opkId} NO encontrada — sin DH4")
                     }
                 }
 
                 val x3dhResult = X3dh.responder(localIkDhPriv, spkPriv, opkPriv, initMsg, peerIkSignPub)
                 if (x3dhResult !is X3dhResult.Success) {
-                    Log.e(TAG, "[X3DH:RESP] X3dh.responder FALLÓ: $x3dhResult")
+                    logE("[X3DH:RESP] X3dh.responder FALLÓ: $x3dhResult")
                     return@withContext null
                 }
-                Log.d(TAG, "[X3DH:RESP] X3dh.responder OK para $contactId")
+                logD("[X3DH:RESP] X3dh.responder OK para $contactId")
 
                 ratchet = DoubleRatchet.initialize(x3dhResult.sessionKey, contactId, isInitiator = false)
                 activeRatchets[contactId] = ratchet
                 persistSession(db, contactId, ratchet, sessionEntity)
 
                 val plaintext = ratchet.decrypt(ratchetWire)
-                Log.d(TAG, "[X3DH:RESP] Descifrado OK: ${plaintext.take(30)}")
+                logD("[X3DH:RESP] Descifrado OK: ${plaintext.take(30)}")
                 plaintext
             } catch (e: Exception) {
-                Log.e(TAG, "[X3DH:RESP] EXCEPCIÓN: ${e.message}", e)
+                logE("[X3DH:RESP] EXCEPCIÓN: ${e.message}", e)
                 null
             }
         }
 
         if (ratchet == null) {
-            Log.e(TAG, "[DECRYPT] Sin sesión para $contactId")
+            logE("[DECRYPT] Sin sesión para $contactId")
             return@withContext null
         }
 
         try {
             val plaintext = ratchet.decrypt(content)
             persistSession(db, contactId, ratchet, sessionEntity)
-            Log.d(TAG, "[DECRYPT] Chat OK: ${plaintext.take(30)}")
+            logD("[DECRYPT] Chat OK: ${plaintext.take(30)}")
             plaintext
         } catch (e: Exception) {
-            Log.e(TAG, "[DECRYPT] EXCEPCIÓN: ${e.message}", e)
+            logE("[DECRYPT] EXCEPCIÓN: ${e.message}", e)
             null
         }
     }
