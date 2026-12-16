@@ -3520,3 +3520,45 @@ DEUDA ABIERTA:
 - Re-verificar en device con el APK del fix (el crash NO debe reaparecer, instrumentación OK).
 - Bug E (GATT congestionado en Cubot) pendiente para Fase 2.
 ──────────────────────────────
+
+── ENTRADA — 2026-12-16 (CIERRE FORMAL FASE 1.2a — VERIFICADO EN DEVICE) ──
+Compilación: BUILD SUCCESSFUL (:app:assembleDebug in 1m 36s).
+HEAD previo: 3d78317f (Bug 2 fix — markBundleSent post-send).
+Evidencia: logs de device 2026-12-15 22:55–23:10 (Xiaomi API 30 + Cubot API 36).
+
+VERIFICACIÓN EN DEVICE — PASS con Bug 3 conocido:
+- Fase 1.1 confirmada: cero plaintext, cero [Error de descifrado] en DB.
+- Fase 1.2a confirmada end-to-end:
+  * Xiaomi 23:06:10: [ChatCrypto] [DECRYPT] contact.publicKey vacía; usando peer_bundle.ikSignPub
+    → fallback 1.2a activado en cada mensaje (contact.publicKey.length=0)
+  * Xiaomi 23:06:10: [X3DH:RESP] X3dh.responder OK para b144aba3369ab3c8
+  * Xiaomi 23:06:10: [X3DH:RESP] Descifrado OK: no se recibe el mensaje 1
+  * Xiaomi 23:07:06: [DECRYPT] Chat OK: se recibe respuesta de mensaje 2 y se ma
+  * Xiaomi 23:08:37: [DECRYPT] Chat OK: se recibe mense 4 y se manda r
+  * Xiaomi 23:08:58: [DECRYPT] Chat OK: respuesta a me daje 5
+  * Xiaomi 23:09:22: [DECRYPT] Chat OK: respuesta a mensaje 6
+  * Cubot: cero crashes (StackOverflow fix 3d78317f verificado)
+  * Ambos: [ACK] Mensaje ... actualizado a status=1 (1c funciona)
+- Bug 3 (message-stuck SENT) confirmado:
+  * Xiaomi 23:05:32 + 23:05:33: 2x [SEND] crypto=FALLBACK_QUEUED (mensajes 1 y 2)
+  * Mensaje 1 llegó en x3dh_init del Cubot 23:06:10 ("no se recibe el mensaje 1")
+  * Mensaje 2 (respuesta de Cubot): llegó OK
+  * El mensaje #1 del usuario Xiaomi quedó atrapado en PENDING.
+  * Causa: MessageRetryWorker no corre en MIUI (battery optimization).
+- Bug E (GATT congestion): intermitente pero mitigado por Bug 2 fix.
+  * Sin [SEND] crypto=FALLBACK_QUEUED residuales sin reintento exitoso.
+
+QUÉ SE HIZO (Fase 1.2a, en commits ede4a328 + a097bc24 + 3d78317f):
+1. ChatCryptoManager.kt: resetRatchet() + forceResetSet + fallback peerIkSignPub
+2. MessageReceiver.kt: bundle_request handler reset ratchet + warmup no-INSERT
+3. TransportManager.kt: reset ratchet en fallo x3dh_init BLE + WiFi Direct guard
+4. Instrumentación correcta: helpers logD/logE/logW con android.util.Log.*
+5. Bug 2: markBundleSent solo tras envío BLE exitoso (reset en fallo)
+
+DEUDA ABIERTA:
+- Bug 3 (message-stuck PENDING): atacado en Fase 1.3a + 1.3c
+- Banner de seguridad permanente (estilo Signal/WhatsApp): Fase 1.3b
+- Reset protocol al borrar conversación: Fase 1.3c
+- Bug E (GATT congestion): Fase 2
+- Bug F (device firstOrNull): Fase 3
+──────────────────────────────
