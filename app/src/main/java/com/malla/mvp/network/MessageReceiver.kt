@@ -76,6 +76,30 @@ object MessageReceiver {
                             val peerBundle = PrekeyBundle.deserialize(bundleBytes)
                             ChatCryptoManager.savePeerBundle(context, senderId, peerBundle)
                             DiagnosticsLogger.log(TAG, "[BUNDLE] Guardado bundle_exchange de $senderId")
+
+                            // FASE 1.3a: auto-handshake warmup
+                            if (!ChatCryptoManager.hasActiveRatchet(context, senderId) &&
+                                ChatCryptoManager.shouldInitiate(senderId) &&
+                                !ChatCryptoManager.hasWarmupSent(senderId)) {
+                                DiagnosticsLogger.log(TAG, "[WARMUP] Disparando auto-handshake con $senderId")
+                                val fakeWarmup = MeshMessage(
+                                    senderId = IdentityManager.getIdentityId(),
+                                    content = "__WARMUP__",
+                                    type = "chat",
+                                    timestamp = System.currentTimeMillis()
+                                )
+                                try {
+                                    val sent = TransportManager.send(senderId, fakeWarmup)
+                                    if (sent) {
+                                        ChatCryptoManager.markWarmupSent(senderId)
+                                        DiagnosticsLogger.log(TAG, "[WARMUP] Enviado a $senderId")
+                                    } else {
+                                        DiagnosticsLogger.log(TAG, "[WARMUP] Falló envío a $senderId (se reintentará)")
+                                    }
+                                } catch (e: Exception) {
+                                    DiagnosticsLogger.log(TAG, "[WARMUP] Error enviando: ${e.message}")
+                                }
+                            }
                         } catch (e: Exception) {
                             DiagnosticsLogger.log(TAG, "[BUNDLE] Error parseando bundle_exchange de $senderId: ${e.message}")
                         }
@@ -194,6 +218,11 @@ object MessageReceiver {
             val myId = IdentityManager.getIdentityId()
             if (meshMsg.senderId == myId) {
                 LogBuffer.add(TAG, "Self-echo descartado: type=${meshMsg.type}")
+                return
+            }
+            // FASE 1.3a: warmup x3dh_init no es un mensaje real — descartar antes de DB
+            if (meshMsg.content == "__WARMUP__") {
+                DiagnosticsLogger.log(TAG, "[WARMUP] Ignorado (no INSERT en DB): ${meshMsg.senderId}")
                 return
             }
             // Iter 70e-fix2 (CORREGIDO): señales WebRTC no son chat. Return antes de DB/notify.

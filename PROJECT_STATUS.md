@@ -3562,3 +3562,29 @@ DEUDA ABIERTA:
 - Bug E (GATT congestion): Fase 2
 - Bug F (device firstOrNull): Fase 3
 ──────────────────────────────
+
+── ENTRADA — 2026-12-16 (FASE 1.3a — Auto-handshake warmup X3DH) ──
+Compilación: BUILD SUCCESSFUL.
+HEAD previo: 3081bf86 (cierre formal Fase 1.2a).
+
+QUÉ SE HIZO:
+- ChatCryptoManager:
+  * shouldInitiate(contactId) — convención determinista myId < contactId
+  * warmupSentSet — evita doble envío de warmup por contacto
+  * hasActiveRatchet(context, contactId) — suspend, chequea ratchet en memoria o Room
+  * resetRatchet() limpia warmupSentSet (permite re-warmup tras reset)
+- MessageReceiver:
+  * Handler bundle_exchange: si no hay ratchet + shouldInitiate + no warmup previo
+    → dispara TransportManager.send con content "__WARMUP__"
+    → encrypt("__WARMUP__") → X3DH.initiator → ratchet creado en initiator
+  * processInternal: si content == "__WARMUP__" → log + return (no INSERT en DB)
+
+RESUELVE:
+- Bug 3 parcial: handshake automático al recibir bundle del peer, sin esperar al
+  primer mensaje del usuario. Mensajes 2+ fluyen cifrados sin pérdida.
+
+DEUDA ABIERTA:
+- Bug 3 residual (mensaje #1 PENDING): 1.3c con retry post-handshake
+- Banner de seguridad permanente: 1.3b
+- Reset protocol al borrar conversación: 1.3c
+──────────────────────────────

@@ -92,7 +92,32 @@ object ChatCryptoManager {
     fun resetRatchet(contactId: String) {
         activeRatchets.remove(contactId)
         forceResetSet.add(contactId)
+        warmupSentSet.remove(contactId)
         logD("[RATCHET] Reset programado para $contactId")
+    }
+
+    private val warmupSentSet: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** Convención determinista: userId lexicográficamente menor inicia el handshake warmup. */
+    fun shouldInitiate(contactId: String): Boolean {
+        val myId = IdentityManager.getIdentityId()
+        return myId < contactId
+    }
+
+    fun markWarmupSent(contactId: String) {
+        warmupSentSet.add(contactId)
+    }
+
+    fun hasWarmupSent(contactId: String): Boolean = warmupSentSet.contains(contactId)
+
+    suspend fun hasActiveRatchet(context: android.content.Context, contactId: String): Boolean {
+        if (activeRatchets.containsKey(contactId)) return true
+        return try {
+            val db = AppDatabase.getInstance(context) ?: return false
+            db.ratchetSessionDao().getByContactId(contactId) != null
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private fun bytesToPrivateKey(privBytes: ByteArray): PrivateKey {
