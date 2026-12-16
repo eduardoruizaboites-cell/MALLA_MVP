@@ -48,8 +48,11 @@ object TransportManager {
     suspend fun send(contactId: String, message: MeshMessage): Boolean = withContext(Dispatchers.IO) {
         val context = com.malla.mvp.App.context
 
-        // Enviar bundle_exchange SOLO UNA VEZ por contacto (flag atómico)
+        // Enviar bundle_exchange SOLO UNA VEZ por contacto
+        // FIX Bug 2: markBundleSent solo si el envío BLE retorna true.
+        // Si falla (Bug E GATT congestion), resetBundleSent → próximo send reintenta.
         if (context != null && ChatCryptoManager.markBundleSent(contactId)) {
+            var bundleSendOk = false
             try {
                 val ctx = com.malla.mvp.App.context
                 if (ctx != null) {
@@ -64,17 +67,24 @@ object TransportManager {
                         val nearby = ProximityEngine.nearbyUsers.value.firstOrNull { it.userId == contactId }
                         val device = nearby?.bluetoothDevice ?: BleManager.foundBluetoothDevices.value.firstOrNull()
                         if (device != null) {
-                            // Delay 200ms para no saturar el buffer BLE
                             kotlinx.coroutines.delay(200)
-                            BleManager.connectAndWriteData(device, BleManager.MESSAGE_CHAR_UUID, bundlePayload)
-                            DiagnosticsLogger.log(TAG, "[BUNDLE] Enviado bundle_exchange a $contactId (única vez)")
+                            bundleSendOk = BleManager.connectAndWriteData(device, BleManager.MESSAGE_CHAR_UUID, bundlePayload)
+                            if (bundleSendOk) {
+                                DiagnosticsLogger.log(TAG, "[BUNDLE] Enviado bundle_exchange a $contactId (única vez)")
+                            } else {
+                                DiagnosticsLogger.log(TAG, "[BUNDLE] Falló envío a $contactId — se reintentará en próximo send")
+                                ChatCryptoManager.resetBundleSent(contactId)
+                            }
+                        } else {
+                            DiagnosticsLogger.log(TAG, "[BUNDLE] Sin device para $contactId — flag reseteado")
+                            ChatCryptoManager.resetBundleSent(contactId)
                         }
                     }
                 }
             } catch (e: Exception) {
                 DiagnosticsLogger.log(TAG, "[BUNDLE] Error enviando bundle_exchange: ${e.message}")
+                ChatCryptoManager.resetBundleSent(contactId)
             }
-            // NO resetear el flag — solo se envía una vez por contacto
         }
 
         val tcpConnected = NetworkService.isContactConnected(contactId)
