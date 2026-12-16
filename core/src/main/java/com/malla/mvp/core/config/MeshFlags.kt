@@ -45,4 +45,15 @@ object MeshFlags {
      * true = llamadas usan SignalClient (internet, requiere servidor).
      */
     const val enableWebRtcCallsTransport: Boolean = false
+
+    /**
+     * Politica de transportes - limite duro BLE (ver TRANSPORT_POLICY.md).
+     * Audio note en BLE: max 10 s / 25 KB. Superar esto = rechazar envio o
+     * encolar hasta internet. Referencia de diseno: Meshtastic (solo texto+GPS
+     * sobre radio LoRa). Ver TRANSPORT_POLICY.md para matriz completa.
+     */
+    const val BLE_MAX_AUDIO_MS: Long = 10_000L
+
+    /** ~10 s AAC 16 kbps mono (25 KB raw). Alineado con BLE_MAX_AUDIO_MS. */
+    const val BLE_MAX_AUDIO_BYTES: Int = 25_000
 }

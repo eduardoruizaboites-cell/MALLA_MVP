@@ -3588,3 +3588,54 @@ DEUDA ABIERTA:
 - Banner de seguridad permanente: 1.3b
 - Reset protocol al borrar conversación: 1.3c
 ──────────────────────────────
+
+── ENTRADA — 2026-12-16 (META-REGLA R25: BENCHMARK-FIRST) ──
+(MARCAR - releer al inicio de CADA sesion. Aplica a todas las sesiones futuras.)
+
+REGLA R25 - BENCHMARK-FIRST: antes de disenar o programar cualquier feature
+nueva, funcion especial, o resolver cualquier problema de protocolo/UX, el
+arquitecto DEBE:
+
+  1. PREGUNTAR: ¿esta feature/problema ya lo resolvio otra app de mensajeria
+     (Signal, WhatsApp, Telegram, iMessage, WeChat, Line, Matrix, Session,
+     Meshtastic, Briar, Element, SimpleX)?
+
+  2. CONSULTAR la referencia publica:
+     - Signal: github.com/signalapp (DoubleRatchet, X3DH, Session, prekeys)
+     - Matrix Spec: matrix.org/docs/spec
+     - Meshtastic: meshtastic.org/docs (mesh routing, capacity)
+     - Briar: code.briarproject.org; Session: getsession.org
+
+  3. ADOPTAR el patron adaptado a MALLA (nombres, contexto, restricciones mesh).
+     Comentar en codigo y bitacora la referencia:
+     "Patron adoptado de Signal Session 3.3".
+
+  4. Solo si NO existe solucion probada aplicable, disenar desde cero.
+
+BENEFICIO ESPERADO:
+  - Tokens IA: -30% a -50% en bloques crypto/protocolo/UX.
+  - Bugs: -50% (patron ya validado por millones en produccion).
+  - Foco de IA: lo diferenciador MALLA (mesh, offline, H3, cross-app privacy,
+    proteccion de menores).
+
+CASO MOTIVADOR (auto-handshake X3DH, 1.3a, 2026-12-16):
+  Problema: primeros 1-2 mensajes del usuario se pierden sin ratchet.
+  Costo: 3 sesiones + ~200k tokens + 3 bugs colaterales (Bug 2, Bug 3,
+  warmup).
+  Solucion final: warmup determinista (userId menor inicia) + trigger en
+  bundle_exchange.
+  Signal lo resuelve desde 2014: al establecerse sesion, cliente envia
+  mensaje de control vacio que crea ratchet antes de que el usuario teclee.
+  Signal Spec 3.3. Si hubieramos consultado en Fase 1.1: 1 sesion, 0 bugs.
+
+APLICACION PRACTICA:
+  - Releer R25 al inicio de CADA sesion.
+  - Antes de codigo nuevo: 5 min de "¿como lo resuelve Signal/WhatsApp?".
+  - Al copiar patron: documentar referencia exacta en commit + codigo.
+
+AMBITO: crypto, UX mensajeria, mesh/store-forward, contactos, multimedia,
+llamadas, sync multi-device.
+NO aplica a: mesh BLE MALLA, H3 routing, cross-app privacy (diferenciadores
+propios sin precedente publico equivalente).
+
+──────────────────────────────
