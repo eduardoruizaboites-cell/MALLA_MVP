@@ -356,6 +356,31 @@ object MessageReceiver {
             }
 
 
+            if (meshMsg.type == "session_reset") {
+                val senderId = meshMsg.senderId
+                DiagnosticsLogger.log(TAG, "[SESSION_RESET] Recibido de $senderId")
+                ChatCryptoManager.resetRatchet(senderId)
+                ChatCryptoManager.resetBundleSent(senderId)
+                com.malla.mvp.util.SystemBannerHelper.insertSessionResetBanner(context, senderId, meshMsg.timestamp)
+                MallaEventBus.messageReceived.emit(meshMsg)
+                try {
+                    TransportManager.send(senderId, MeshMessage(
+                        senderId = IdentityManager.getIdentityId(),
+                        content = "",
+                        type = "session_reset_ack",
+                        timestamp = System.currentTimeMillis()
+                    ))
+                } catch (e: Exception) {
+                    DiagnosticsLogger.log(TAG, "[SESSION_RESET] Error ack: ${e.message}")
+                }
+                return
+            }
+
+            if (meshMsg.type == "session_reset_ack") {
+                DiagnosticsLogger.log(TAG, "[SESSION_RESET_ACK] Recibido de ${meshMsg.senderId}")
+                return
+            }
+
             if (meshMsg.type == "edit" && meshMsg.quotedMessageId != null) {
                 val originalId = meshMsg.quotedMessageId!!
                 db?.messageDao()?.updateContent(originalId, meshMsg.content)

@@ -351,6 +351,7 @@ class MainActivity : FragmentActivity() {
                                 com.malla.mvp.core.engine.DiagnosticsLogger.log(
                                     "MAIN", "Contacto $acceptorName guardado tras recibir ACCEPT"
                                 )
+                                com.malla.mvp.util.SystemBannerHelper.insertSecurityBanner(context, acceptorUserId)
                                 withContext(Dispatchers.Main) {
                                     if (com.malla.mvp.MainActivity.appForeground) {
                                         // MALLA en foreground: mostrar card flotante premium
@@ -450,6 +451,7 @@ class MainActivity : FragmentActivity() {
                                 )
                                 com.malla.mvp.data.AppDatabase.getInstance(context)?.conversationDao()?.insertConversation(conversation)
                                 com.malla.mvp.core.engine.DiagnosticsLogger.log("MAIN", "Contacto ${inv.senderDisplayName} guardado tras aceptar invitaci\u00f3n")
+                                com.malla.mvp.util.SystemBannerHelper.insertSecurityBanner(context, inv.senderUserId)
                                 InvitationManager.sendAcceptance(context, inv)
                                 toastSafe(context, "Solicitud de ${inv.senderDisplayName} aceptada")
                             } catch (e: Exception) {

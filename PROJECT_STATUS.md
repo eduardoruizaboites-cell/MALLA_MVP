@@ -3639,3 +3639,55 @@ NO aplica a: mesh BLE MALLA, H3 routing, cross-app privacy (diferenciadores
 propios sin precedente publico equivalente).
 
 ──────────────────────────────
+
+── ENTRADA — 2026-12-17 (FASE 1.3b + 1.3c: BANNERS + RESET PROTOCOL) ──
+Compilacion: BUILD SUCCESSFUL.
+HEAD previo: 3d2ac4ab (Fase 1.3a-policy: TRANSPORT_POLICY + R25).
+
+QUE SE HIZO:
+
+1.3b — Banner E2E de seguridad (estilo Signal/WhatsApp):
+- MessageEntity: +2 consts (TYPE_SYSTEM_SECURITY, TYPE_SYSTEM_SESSION_RESET).
+  No hay migracion Room: campo `type` ya existia.
+- SystemBannerHelper.kt (nuevo, util): insertSecurityBanner + insertSessionResetBanner.
+  IDs deterministicos via UUID.nameUUIDFromBytes. insertMessage usa IGNORE = idempotente.
+  Texto E2E: "Los mensajes con este contacto estan cifrados de extremo a extremo.
+  Nadie fuera de este chat puede leerlos." (patron Signal, compliance TRANSPORT_POLICY).
+- MainActivity: insertSecurityBanner tras crear contacto en 2 sitios (ACCEPT
+  recibido y ACCEPT enviado).
+- ChatScreen:
+  * Branch nuevo en if/else chain: type system_* -> SystemBanner(text, timestamp).
+  * Nuevo composable SystemBanner: Surface #1E2A38, Lock icon gris, texto +
+    timestamp "dd/MM HH:mm" debajo. Reutiliza patron visual del viewOnce banner
+    existente (coherencia 100%).
+  * onLongClick guard: !selected.type.startsWith("system_") -> no abre menu
+    de reacciones/borrar. Banners no-deletables.
+
+1.3c — Reset protocol al borrar conversacion:
+- MessageDao: +deleteMessagesByConversation(conversationId).
+- MessageReceiver: +handlers session_reset y session_reset_ack.
+  * Al recibir session_reset: resetRatchet + resetBundleSent + insert banner
+    cronologico + emite event + envia session_reset_ack (que dispara nuestro
+    bundle_exchange via markBundleSent). NO borra historial ni contacto.
+  * Al recibir session_reset_ack: log y return (control, no side effects).
+- ConversationsScreen: onDelete ahora hace:
+  1) Envia session_reset al peer (best-effort)
+  2) resetRatchet + resetBundleSent local
+  3) deleteMessagesByConversation (borra solo mensajes, NO contacto)
+  4) insertSecurityBanner fresco
+  5) updateLastMessage al banner text (chat sigue visible en lista)
+
+BENCHMARK-FIRST (R25):
+- Banner E2E: patron de Signal (VerificationBanner) + WhatsApp (system message).
+- Session reset: patron de Signal SessionUtil.processWithSessionReset +
+  NullMessage. Signal mantiene historial en peer que no borro; solo recrea session.
+- Deletion: patron de WhatsApp "clear chat" (borra mensajes, mantiene conversation).
+
+DEUDA ABIERTA:
+- Verificacion en device (instalar, borrar datos, crear contacto, ver banner,
+  enviar, borrar chat en A, ver reset banner en B + chat viejo de B intacto).
+- Bug 3 residual (msg #1 PENDING): trigger retry post-handshake (1.3c actual
+  parcialmente direcciona: session_reset + warmup re-establece ratchet sin
+  esperar mensaje del usuario).
+- Bug E (GATT congestion): Fase 2.
+- Bug F (device firstOrNull): Fase 3.

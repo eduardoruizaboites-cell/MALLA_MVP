@@ -44,5 +44,7 @@ data class MessageEntity(
         const val STATUS_SENT = 1
         const val STATUS_DELIVERED = 2
         const val STATUS_FAILED = 3
+        const val TYPE_SYSTEM_SECURITY = "system_security"
+        const val TYPE_SYSTEM_SESSION_RESET = "system_session_reset"
     }
 }

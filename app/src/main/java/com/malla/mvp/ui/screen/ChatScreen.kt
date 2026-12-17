@@ -612,6 +612,8 @@ fun ChatScreen(
                                     }
                                 }
                             }
+                        } else if (msg.type == "system_security" || msg.type == "system_session_reset") {
+                            SystemBanner(text = msg.content, timestamp = msg.timestamp)
                         } else {
                             MessageBubbleV2(
                                 msg = msg,
@@ -627,7 +629,7 @@ fun ChatScreen(
                                     fullScreenBitmap = bmp
                                 },
                                 onLongClick = { selected ->
-                                    if (!multiSelectMode) {
+                                    if (!multiSelectMode && !selected.type.startsWith("system_")) {
                                         selectedMessage = selected
                                         showReactionPicker = true
                                     }
@@ -1738,6 +1740,41 @@ private fun BubbleContent(
                     3 -> Icon(Icons.Filled.ErrorOutline, contentDescription = "Falló", tint = Color(0xFFFF6B6B), modifier = Modifier.size(16.dp))
                     else -> Icon(Icons.Filled.DoneAll, contentDescription = "Entregado", tint = textColor.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SystemBanner(
+    text: String,
+    timestamp: Long = 0L,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = Color(0xFF1E2A38)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(Icons.Filled.Lock, null, tint = Color(0xFF8B949E), modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(text, color = Color(0xFF8B949E), fontSize = 14.sp)
+            }
+            if (timestamp > 0L) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(timestamp)),
+                    color = Color(0xFF8B949E).copy(alpha = 0.6f),
+                    fontSize = 11.sp
+                )
             }
         }
     }

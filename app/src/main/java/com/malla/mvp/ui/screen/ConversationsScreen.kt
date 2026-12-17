@@ -258,7 +258,29 @@ fun ConversationsScreen(
                             onProfile = { onProfileClicked(conversation.title) },
                             onStories = { ToastHelper.show(context, "Historias de ${conversation.title}", Toast.LENGTH_SHORT) },
                             onHide = { scope.launch { conversationDao?.hideConversation(conversation.id) } },
-                            onDelete = { scope.launch { conversationDao?.deleteConversation(conversation) } },
+                            onDelete = {
+                            scope.launch {
+                                val contactId = conversation.id
+                                val identity = com.malla.mvp.identity.IdentityManager.getIdentityId()
+                                try {
+                                    com.malla.mvp.network.TransportManager.send(contactId, com.malla.mvp.data.entity.MeshMessage(
+                                        senderId = identity,
+                                        content = System.currentTimeMillis().toString(),
+                                        type = "session_reset",
+                                        timestamp = System.currentTimeMillis()
+                                    ))
+                                } catch (_: Exception) {}
+                                com.malla.mvp.crypto.ChatCryptoManager.resetRatchet(contactId)
+                                com.malla.mvp.crypto.ChatCryptoManager.resetBundleSent(contactId)
+                                com.malla.mvp.data.AppDatabase.getInstance(context)?.messageDao()?.deleteMessagesByConversation(contactId)
+                                com.malla.mvp.util.SystemBannerHelper.insertSecurityBanner(context, contactId)
+                                conversationDao?.updateLastMessage(
+                                    contactId,
+                                    com.malla.mvp.util.SystemBannerHelper.TEXT_SECURITY,
+                                    System.currentTimeMillis()
+                                )
+                            }
+                        },
                             onArchive = { scope.launch { conversationDao?.hideConversation(conversation.id) } }
                         )
                     }
