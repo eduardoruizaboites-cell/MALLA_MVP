@@ -5,6 +5,7 @@ import android.util.Log
 import com.malla.mvp.data.AppDatabase
 import com.malla.mvp.data.entity.MessageEntity
 import java.util.UUID
+import com.malla.mvp.core.engine.DiagnosticsLogger
 
 object SystemBannerHelper {
     private const val TAG = "SystemBanner"
@@ -28,9 +29,9 @@ object SystemBannerHelper {
                 type = MessageEntity.TYPE_SYSTEM_SECURITY
             )
             db.messageDao().insertMessage(entity)
-            Log.d(TAG, "Security banner inserted for $conversationId")
+            DiagnosticsLogger.log(TAG, "Security banner inserted for $conversationId")
         } catch (e: Exception) {
-            Log.d(TAG, "Security banner insert skipped ($conversationId): ${e.message}")
+            DiagnosticsLogger.log(TAG, "Security banner insert skipped ($conversationId): ${e.message}")
         }
     }
 
@@ -48,9 +49,9 @@ object SystemBannerHelper {
                 type = MessageEntity.TYPE_SYSTEM_SESSION_RESET
             )
             db.messageDao().insertMessage(entity)
-            Log.d(TAG, "Session reset banner inserted for $conversationId")
+            DiagnosticsLogger.log(TAG, "Session reset banner inserted for $conversationId")
         } catch (e: Exception) {
-            Log.d(TAG, "Session reset banner insert error: ${e.message}")
+            DiagnosticsLogger.log(TAG, "Session reset banner insert error: ${e.message}")
         }
     }
 }

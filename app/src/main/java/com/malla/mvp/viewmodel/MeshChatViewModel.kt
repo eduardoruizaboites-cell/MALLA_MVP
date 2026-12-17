@@ -142,7 +142,8 @@ class MeshChatViewModel(application: Application) : AndroidViewModel(application
                     // accept, zumbido, poll_*, reaction, edit, delete_for_all) se excluye.
                     val filtered = msgs.filter { m ->
                         m.conversationId == convId &&
-                            (m.type == "chat" || m.type == "sms") &&
+                            (m.type == "chat" || m.type == "sms" ||
+                             m.type == "system_security" || m.type == "system_session_reset") &&
                             !isGarbageMessage(m.content) // Fix iter 58: filtro defensivo contra DB sucia
                     }
                     _messages.value = filtered.map { msg ->
