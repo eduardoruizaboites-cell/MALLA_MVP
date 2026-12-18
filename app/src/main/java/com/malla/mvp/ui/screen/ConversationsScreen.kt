@@ -259,26 +259,32 @@ fun ConversationsScreen(
                             onStories = { ToastHelper.show(context, "Historias de ${conversation.title}", Toast.LENGTH_SHORT) },
                             onHide = { scope.launch { conversationDao?.hideConversation(conversation.id) } },
                             onDelete = {
+                            val contactId = conversation.id
+                            com.malla.mvp.core.engine.DiagnosticsLogger.log("ConvDelete", "[DELETE] Handler disparado para " + contactId)
+                            // 1) LOCAL FIRST (rapido, siempre ejecuta)
+                            com.malla.mvp.crypto.ChatCryptoManager.resetRatchet(contactId)
+                            com.malla.mvp.crypto.ChatCryptoManager.resetBundleSent(contactId)
                             scope.launch {
-                                val contactId = conversation.id
-                                val identity = com.malla.mvp.identity.IdentityManager.getIdentityId()
+                                try {
+                                    com.malla.mvp.data.AppDatabase.getInstance(context)?.messageDao()?.deleteMessagesByConversation(contactId)
+                                    com.malla.mvp.core.engine.DiagnosticsLogger.log("ConvDelete", "[DELETE] Mensajes borrados para " + contactId)
+                                    conversationDao?.deleteConversation(conversation)
+                                    com.malla.mvp.core.engine.DiagnosticsLogger.log("ConvDelete", "[DELETE] Conversacion borrada para " + contactId)
+                                } catch (e: Exception) {
+                                    com.malla.mvp.core.engine.DiagnosticsLogger.log("ConvDelete", "[DELETE] Error local: " + (e.message ?: ""))
+                                }
+                                // 2) REMOTE LAST (best-effort, no bloquea UI)
                                 try {
                                     com.malla.mvp.network.TransportManager.send(contactId, com.malla.mvp.data.entity.MeshMessage(
-                                        senderId = identity,
+                                        senderId = com.malla.mvp.identity.IdentityManager.getIdentityId(),
                                         content = System.currentTimeMillis().toString(),
                                         type = "session_reset",
                                         timestamp = System.currentTimeMillis()
                                     ))
-                                } catch (_: Exception) {}
-                                com.malla.mvp.crypto.ChatCryptoManager.resetRatchet(contactId)
-                                com.malla.mvp.crypto.ChatCryptoManager.resetBundleSent(contactId)
-                                com.malla.mvp.data.AppDatabase.getInstance(context)?.messageDao()?.deleteMessagesByConversation(contactId)
-                                com.malla.mvp.util.SystemBannerHelper.insertSecurityBanner(context, contactId)
-                                conversationDao?.updateLastMessage(
-                                    contactId,
-                                    com.malla.mvp.util.SystemBannerHelper.TEXT_SECURITY,
-                                    System.currentTimeMillis()
-                                )
+                                    com.malla.mvp.core.engine.DiagnosticsLogger.log("ConvDelete", "[DELETE] session_reset enviado a " + contactId)
+                                } catch (e: Exception) {
+                                    com.malla.mvp.core.engine.DiagnosticsLogger.log("ConvDelete", "[DELETE] session_reset error: " + (e.message ?: ""))
+                                }
                             }
                         },
                             onArchive = { scope.launch { conversationDao?.hideConversation(conversation.id) } }
