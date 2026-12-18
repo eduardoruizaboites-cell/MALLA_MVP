@@ -15,7 +15,11 @@ object SystemBannerHelper {
     const val TEXT_SESSION_RESET = "Sesion criptografica reiniciada"
 
     /** Idempotente via UUID determinista. Si ya existe, insertMessage usa IGNORE. */
-    suspend fun insertSecurityBanner(context: Context, conversationId: String) {
+    suspend fun insertSecurityBanner(
+        context: Context,
+        conversationId: String,
+        timestamp: Long = System.currentTimeMillis()
+    ) {
         try {
             val db = AppDatabase.getInstance(context) ?: return
             val id = UUID.nameUUIDFromBytes("banner_security_$conversationId".toByteArray()).toString()
@@ -23,13 +27,13 @@ object SystemBannerHelper {
                 id = id,
                 conversationId = conversationId,
                 content = TEXT_SECURITY,
-                timestamp = System.currentTimeMillis(),
+                timestamp = timestamp,
                 isOwn = false,
                 status = MessageEntity.STATUS_DELIVERED,
                 type = MessageEntity.TYPE_SYSTEM_SECURITY
             )
             db.messageDao().insertMessage(entity)
-            DiagnosticsLogger.log(TAG, "Security banner inserted for $conversationId")
+            DiagnosticsLogger.log(TAG, "Security banner inserted for $conversationId (ts=$timestamp)")
         } catch (e: Exception) {
             DiagnosticsLogger.log(TAG, "Security banner insert skipped ($conversationId): ${e.message}")
         }

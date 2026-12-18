@@ -422,6 +422,16 @@ object MessageReceiver {
                     unreadCount = 1
                 )
                 conversationDao.insertConversation(conv)
+                try {
+                    com.malla.mvp.util.SystemBannerHelper.insertSecurityBanner(
+                        context,
+                        conversationId,
+                        meshMsg.timestamp - 1L
+                    )
+                    DiagnosticsLogger.log(TAG, "[BANNER] Security banner re-inserted on conversation re-creation for $conversationId (ts=" + (meshMsg.timestamp - 1L) + ")")
+                } catch (e: Exception) {
+                    DiagnosticsLogger.log(TAG, "[BANNER] Error re-inserting banner: " + (e.message ?: ""))
+                }
             } else {
                 conversationDao.updateLastMessage(
                     conversationId,
