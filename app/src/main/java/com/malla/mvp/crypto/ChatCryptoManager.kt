@@ -111,6 +111,9 @@ object ChatCryptoManager {
     fun hasWarmupSent(contactId: String): Boolean = warmupSentSet.contains(contactId)
 
     suspend fun hasActiveRatchet(context: android.content.Context, contactId: String): Boolean {
+        // Si hay reset pendiente (forceResetSet), la sesión NO está activa.
+        // Permite que el warmup se dispare tras un reset (Bug A).
+        if (forceResetSet.contains(contactId)) return false
         if (activeRatchets.containsKey(contactId)) return true
         return try {
             val db = AppDatabase.getInstance(context) ?: return false
@@ -207,6 +210,12 @@ object ChatCryptoManager {
 
         if (ratchet == null) {
             if (peerBundle == null) return@withContext null
+            // Fix doble-initiation: solo el initiator (userId menor) puede crear sesión.
+            // Evita que ambos lados inicien X3DH simultáneamente → divergencia de sessionKeys.
+            if (!shouldInitiate(contactId)) {
+                Log.d(TAG, "[ENCRYPT] Not initiator for $contactId - waiting for x3dh_init")
+                return@withContext null
+            }
             val x3dhResult = X3dh.initiator(localIkDhPriv, localIdentity, peerBundle)
             if (x3dhResult !is X3dhInitiatorResult.Success) return@withContext null
             ratchet = DoubleRatchet.initialize(x3dhResult.sessionKey, contactId, isInitiator = true)
@@ -312,6 +321,7 @@ object ChatCryptoManager {
                 ratchet = DoubleRatchet.initialize(x3dhResult.sessionKey, contactId, isInitiator = false)
                 activeRatchets[contactId] = ratchet
                 persistSession(db, contactId, ratchet, sessionEntity)
+                forceResetSet.remove(contactId)
 
                 val plaintext = ratchet.decrypt(ratchetWire)
                 logD("[X3DH:RESP] Descifrado OK: ${plaintext.take(30)}")

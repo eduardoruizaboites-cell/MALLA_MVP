@@ -3767,3 +3767,39 @@ DEUDA ABIERTA:
   Fase 2a (bundle exitoso + handshake + mensajes cifrados end-to-end)
 - Bug F (device firstOrNull): sigue, se ataca en Fase 3
 - Bug 3 residual (retry no corre en MIUI): observable post-Fase 2
+
+── ENTRADA — 2026-12-19 (FASE 2b — Fix doble-initiation X3DH + hasActiveRatchet forceReset) ──
+Compilación: BUILD SUCCESSFUL.
+HEAD previo: 82d7a697 (Fase 2a incompleta - solo bitácora).
+
+DIAGNÓSTICO (log Cubot 2026-12-18 23:36-23:57):
+- Bug: ambos lados iniciaron X3DH simultáneamente → sessionKeys divergentes.
+- Cubot 23:52:00.846 inició con "mensaje 1" (R_init_cubot, sessionKey_cubot)
+- Xiaomi 23:52:02.237 envió warmup (R_init_xiaomi, sessionKey_xiaomi) - pero Cubot
+  lo recibió y creó R_resp_xiaomi (sessionKey_xiaomi) → SOBRESCRIBIÓ R_init_cubot
+- Xiaomi recibió "mensaje 1" → creó R_resp_cubot (sessionKey_cubot) → SOBRESCRIBIÓ
+  su R_init_xiaomi
+- Estado final: Cubot tiene sessionKey_xiaomi, Xiaomi tiene sessionKey_cubot →
+  BAD_DECRYPT 23:57:41 al intentar descifrar v2: desde Xiaomi.
+- Causa raíz: shouldInitiate solo estaba en handler bundle_exchange (warmup).
+  encrypt() NO lo verifica → inicia siempre que no haya ratchet.
+
+QUÉ SE HIZO (3 cambios en ChatCryptoManager.kt):
+1. encrypt(): antes de X3DH.initiator, verifica shouldInitiate(contactId).
+   Si no es el initiator, retorna null (FALLBACK_QUEUED). El mensaje espera en cola
+   hasta que el initiator establezca el handshake.
+2. hasActiveRatchet(): ahora retorna false si forceResetSet.contains(contactId).
+   Permite que warmup se dispare tras un reset (Bug A).
+3. X3DH:RESP path: agrega forceResetSet.remove(contactId) tras handshake exitoso.
+   Sin esto, hasActiveRatchet devolvería false perpetuamente para el responder
+   (porque forceReset nunca se limpia en responder path).
+
+BENCHMARK-FIRST (R25): patrón de Signal "session builder" — solo un lado inicia
+X3DH por vez. Determinista por comparación de userId.
+
+DEUDA ABIERTA:
+- Verificar en device: requiere DELETE DATA en ambos celulares (estado actual
+  tiene sesiones divergentes, no recuperable sin handshake nuevo).
+- Fix 2a no aplicado en el commit 82d7a697 anterior (Bug de paste corruption).
+- BAD_DECRYPT recovery (Fix #3): resetRatchet + resetBundleSent en catch de decrypt.
+  No crítico si Fix 1 funciona. Se agrega si es necesario.
