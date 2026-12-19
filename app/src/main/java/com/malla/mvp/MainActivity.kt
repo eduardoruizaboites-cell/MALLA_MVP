@@ -877,11 +877,16 @@ fun MainApp(
     var selectedTab by remember { mutableStateOf(0) }
     var currentContactName by remember { mutableStateOf("Chat") }
     var lastBackPressTime by remember { mutableStateOf(0L) }
+    var showContacts by remember { mutableStateOf(false) }
     val backContext = LocalContext.current
 
     BackHandler {
         if (currentConversationId != null) {
             onConversationChanged(null)
+            return@BackHandler
+        }
+        if (showContacts) {
+            showContacts = false
             return@BackHandler
         }
         if (selectedTab != 0) {
@@ -907,10 +912,16 @@ fun MainApp(
         )
         return
     }
-    var showContacts by remember { mutableStateOf(false) }
     val onProfileClick = { selectedTab = 1 }
     if (showContacts) {
-        ContactsScreen(onBack = { showContacts = false })
+        ContactsScreen(
+            onBack = { showContacts = false },
+            onOpenChat = { convId, name ->
+                currentContactName = name
+                onConversationChanged(convId)
+                showContacts = false
+            }
+        )
         return
     }
     Scaffold(

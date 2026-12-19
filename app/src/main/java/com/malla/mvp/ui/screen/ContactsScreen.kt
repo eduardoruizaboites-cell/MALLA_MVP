@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.malla.mvp.data.AppDatabase
 import com.malla.mvp.data.entity.ContactEntity
+import com.malla.mvp.data.entity.ConversationEntity
 import com.malla.mvp.ui.components.ContactOptionsSheet
 import com.malla.mvp.ui.components.ContactRow
 import kotlinx.coroutines.launch
@@ -32,7 +33,10 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ContactsScreen(onBack: () -> Unit) {
+fun ContactsScreen(
+    onBack: () -> Unit,
+    onOpenChat: (String, String) -> Unit = { _, _ -> }
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val db = remember { AppDatabase.getInstance(context) }
@@ -51,6 +55,25 @@ fun ContactsScreen(onBack: () -> Unit) {
             ContactFilter.Favoritos -> contacts.filter { it.isFavorite }
             ContactFilter.Silenciados -> contacts.filter { it.isMuted }
         }
+    }
+
+    suspend fun openChatForContact(contactId: String, displayName: String) {
+        val convDao = db?.conversationDao()
+        if (convDao?.getConversationById(contactId) == null) {
+            convDao?.insertConversation(
+                ConversationEntity(
+                    id = contactId,
+                    title = displayName,
+                    timestamp = System.currentTimeMillis()
+                )
+            )
+            com.malla.mvp.util.SystemBannerHelper.insertSecurityBanner(
+                context,
+                contactId,
+                System.currentTimeMillis() - 1L
+            )
+        }
+        onOpenChat(contactId, displayName)
     }
 
     Column(
@@ -154,7 +177,11 @@ fun ContactsScreen(onBack: () -> Unit) {
                 items(filtered, key = { it.contactUserId }) { contact ->
                     ContactRow(
                         contact = contact,
-                        onClick = { /* TODO: abrir chat */ },
+                        onClick = {
+                            scope.launch {
+                                openChatForContact(contact.contactUserId, contact.displayName)
+                            }
+                        },
                         onMoreOptions = { optionsTarget = contact }
                     )
                 }
@@ -167,6 +194,11 @@ fun ContactsScreen(onBack: () -> Unit) {
         ContactOptionsSheet(
             contact = target,
             onDismiss = { optionsTarget = null },
+            onOpenChat = {
+                scope.launch {
+                    openChatForContact(target.contactUserId, target.displayName)
+                }
+            },
             onToggleFavorite = {
                 scope.launch { db?.contactDao()?.setFavorite(target.contactUserId, !target.isFavorite) }
             },

@@ -3,6 +3,7 @@ package com.malla.mvp.ui.components
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
@@ -29,7 +30,8 @@ fun ContactOptionsSheet(
     onDismiss: () -> Unit,
     onToggleFavorite: () -> Unit,
     onToggleMute: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onOpenChat: () -> Unit = {}
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -45,6 +47,12 @@ fun ContactOptionsSheet(
             )
             HorizontalDivider(color = Color(0xFF22303C))
 
+            SheetItem(
+                icon = Icons.AutoMirrored.Filled.Chat,
+                iconTint = Color(0xFF4CE6FF),
+                text = "Abrir chat",
+                onClick = { onDismiss(); onOpenChat() }
+            )
             SheetItem(
                 icon = if (contact.isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder,
                 iconTint = Color(0xFFFFD166),

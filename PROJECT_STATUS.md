@@ -3691,3 +3691,40 @@ DEUDA ABIERTA:
   esperar mensaje del usuario).
 - Bug E (GATT congestion): Fase 2.
 - Bug F (device firstOrNull): Fase 3.
+
+── ENTRADA — 2026-12-18 (FASE 1.4a — UX Contacts: tap-to-open + back gesture) ──
+Compilación: BUILD SUCCESSFUL.
+HEAD previo: ba0f3234 (re-insert security banner on re-creation).
+
+QUÉ SE HIZO (parcial de los 3 problemas UX reportados por Eduardo):
+
+1.4a — Bug 1: no se podía reabrir chat tras eliminar desde Contacts.
+- ContactsScreen.kt:
+  * Nueva signature: ContactsScreen(onBack, onOpenChat = { _, _ -> })
+  * Local suspend fun openChatForContact: si conversación no existe → crea +
+    inserta security banner con timestamp = now - 1L (orden cronológico correcto)
+  * ContactRow.onClick: reemplaza `/* TODO: abrir chat */` por openChatForContact
+  * ContactOptionsSheet recibe onOpenChat con misma lógica
+- ContactOptionsSheet.kt:
+  * Nueva param onOpenChat: () -> Unit = {} (retrocompatible)
+  * Nuevo SheetItem "Abrir chat" como PRIMER item (patrón Signal/WhatsApp)
+    con icono Icons.AutoMirrored.Filled.Chat en cyan #4CE6FF
+  * Resto de items intactos (Favorito, Silenciar, Eliminar)
+
+1.4a — Bug 2: back gesture en Contacts cerraba la app.
+- MainActivity.kt (MainApp):
+  * `var showContacts` MOVIDO arriba, antes de `BackHandler`
+    (antes estaba en línea ~910, después del BackHandler → no referenciable)
+  * BackHandler nuevo branch: `if (showContacts) { showContacts = false; return }`
+  * ContactsScreen call actualizado: pasa onOpenChat que hace
+    currentContactName = name; onConversationChanged(convId); showContacts = false
+
+BENCHMARK-FIRST (R25):
+- Tap contacto → abre chat: patrón unánime Signal/WhatsApp/Telegram
+- "Abrir chat" en menú contextual: Signal lo tiene en el 1er slot
+- Back gesture → vuelve a tab anterior: comportamiento estándar Android 14+
+
+DEUDA ABIERTA (BLOQUE C+D — próxima sesión):
+- Nearby muestra amigos con botones de "Enviar solicitud" (necesita detección
+  isContact en NearbySection/NearbyPanel + estados Amigo/Pendiente/Recibida)
+- Motion premium (AnimatedContent en cambios de estado, item placement animado)
