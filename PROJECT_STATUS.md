@@ -3728,3 +3728,42 @@ DEUDA ABIERTA (BLOQUE C+D — próxima sesión):
 - Nearby muestra amigos con botones de "Enviar solicitud" (necesita detección
   isContact en NearbySection/NearbyPanel + estados Amigo/Pendiente/Recibida)
 - Motion premium (AnimatedContent en cambios de estado, item placement animado)
+
+── ENTRADA — 2026-12-19 (FASE 2a — BleManager Bug E: backoff + cache invalidation) ──
+Compilación: BUILD SUCCESSFUL.
+HEAD previo: 2d05d656 (Fase 1.4a UX Contacts).
+
+DIAGNÓSTICO (logs device 2026-12-18 23:36-23:40):
+- Bug E (GATT congestion en Cubot API 36) bloquea TODO el flujo end-to-end:
+  * Fragment 1 (512B) encolado, ACK timeout 3.5s → asume éxito → buffer ocupado
+  * Fragment 2 (361B) inmediato → GATT_BUSY
+  * Retries 50/100ms (3 intentos) → todos GATT_BUSY
+  * Fallo definitivo del bundle en 166ms
+  * Buffer liberado 26s después (133 error a los 26s)
+  * 2x 133 error → cache invalidation → reconexion ~73s después del primer fallo
+- Deadlock resultante: bundles nunca se entregan → X3DH handshake imposible →
+  mensajes FALLBACK_QUEUED infinito
+- 1.4a commiteado pero NO verificable (bloqueado por Bug E)
+
+QUÉ SE HIZO (3 cambios en BleManager.kt):
+1. Single-frag retry loop:
+   - 4 intentos (era 3)
+   - Delays exponenciales 500/1000/2000ms (era 50/100ms)
+   - writeTypes: [DEFAULT, DEFAULT, DEFAULT, NO_RESPONSE] (era [D, D, N])
+   - Cache invalidation en fallo final (gattCache.remove + gatt.close)
+2. Multi-frag retry loop: mismo patrón
+3. Log clarity: "writeCharacteristic devolvió false (queued...)" →
+   "GATT_BUSY (writeCharacteristic=false, ...)"
+
+MECANISMO DEL FIX:
+- Buffer ocupado 3.5s post-timeout → retry 1 (500ms) falla → retry 2 (1000ms) falla
+  → retry 3 (2000ms) falla → fallo definitivo (3.5s total)
+- Cache invalidated → MessageRetryWorker one-shot (~15s) → nuevo connectAndWriteData
+  → establishGatt (5s) → GATT fresco con buffer vacío → send exitoso
+- Total: ~20s desde fallo hasta retry exitoso (vs 73s del mecanismo 133 actual)
+
+DEUDA ABIERTA:
+- Verificar en device: 1.4a (tap-to-open chat, back gesture, "Abrir chat" menu) +
+  Fase 2a (bundle exitoso + handshake + mensajes cifrados end-to-end)
+- Bug F (device firstOrNull): sigue, se ataca en Fase 3
+- Bug 3 residual (retry no corre en MIUI): observable post-Fase 2
