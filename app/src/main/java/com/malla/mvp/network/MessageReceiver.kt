@@ -135,6 +135,13 @@ object MessageReceiver {
                             }
                             return@collect // Abortar procesamiento, NO insertar error en DB
                         }
+                        if (cryptoType == "x3dh_init") {
+                            try {
+                                com.malla.mvp.network.PendingRetryHelper.retryPendingForContact(context, senderId)
+                            } catch (e: Exception) {
+                                DiagnosticsLogger.log(TAG, "[HS-RETRY] err: " + (e.message ?: ""))
+                            }
+                        }
                         dec
                     } else rawContent
 

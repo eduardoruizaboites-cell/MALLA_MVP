@@ -3803,3 +3803,25 @@ DEUDA ABIERTA:
 - Fix 2a no aplicado en el commit 82d7a697 anterior (Bug de paste corruption).
 - BAD_DECRYPT recovery (Fix #3): resetRatchet + resetBundleSent en catch de decrypt.
   No crítico si Fix 1 funciona. Se agrega si es necesario.
+
+── ENTRADA — 2026-12-19 (FASE 2c — retry post-handshake, cierra Bug 3) ──
+Compilacion: BUILD SUCCESSFUL (:app:assembleDebug).
+HEAD previo: 717be14c (Fase 2b — doble-initiation fix).
+
+DIAGNOSTICO EMPIRICO (test device 00:58-01:01):
+- Cifrado E2E OK, session reset OK.
+- Bug 3 confirmado: 2 mensajes FALLBACK_QUEUED pre-warmup NUNCA llegaron.
+- Causa: MessageRetryWorker no corre en MIUI (bateria optimizada).
+
+QUE SE HIZO:
+1. PendingRetryHelper.kt (nuevo, network/): retryPendingForContact(context, contactId) -> barre getPendingMessagesForRetryInConversation(contactId, 8), reconstruye MeshMessage, llama TransportManager.send, exito=SENT.
+2. MessageReceiver.kt: tras decrypt x3dh_init OK -> retryPendingForContact(context, senderId).
+3. TransportManager.kt: tras send x3dh_init OK -> retryPendingForContact(App.context, contactId).
+
+BENCHMARK-FIRST (R25): post-handshake flush, patron Signal/WhatsApp.
+
+DEUDA ABIERTA:
+- Test en device: borrar datos ambos, enviar mensaje inmediatamente tras crear contacto -> debe llegar ~15s post-handshake.
+- Fase 2a (BleManager backoff): commit 82d7a697 fue solo bitacora (paste corruption). Aplicar codigo real.
+- Bug F (firstOrNull device fallback): Fase 3.
+──────────────────────────────

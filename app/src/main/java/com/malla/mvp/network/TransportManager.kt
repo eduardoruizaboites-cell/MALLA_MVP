@@ -191,6 +191,16 @@ object TransportManager {
             }
             if (sentBle) {
                 updateStatus(TransportStatus.BLE_CONNECTED, "BLE")
+                if (cryptoResult != null && cryptoResult.first == "x3dh_init") {
+                    try {
+                        val ctxForRetry = com.malla.mvp.App.context
+                        if (ctxForRetry != null) {
+                            com.malla.mvp.network.PendingRetryHelper.retryPendingForContact(ctxForRetry, contactId)
+                        }
+                    } catch (e: Exception) {
+                        DiagnosticsLogger.log(TAG, "[HS-RETRY] err: " + (e.message ?: ""))
+                    }
+                }
                 return@withContext true
             }
             if (cryptoResult?.first == "x3dh_init") {
