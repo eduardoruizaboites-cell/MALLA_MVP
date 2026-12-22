@@ -3825,3 +3825,27 @@ DEUDA ABIERTA:
 - Fase 2a (BleManager backoff): commit 82d7a697 fue solo bitacora (paste corruption). Aplicar codigo real.
 - Bug F (firstOrNull device fallback): Fase 3.
 ──────────────────────────────
+
+── FASE 2a-REAL — backoff 500ms + 4 intentos + cache invalidation + assume-success fix ──
+Compilacion: BUILD SUCCESSFUL.
+HEAD previo: a43aea71 (Fase 2c).
+
+DIAGNOSTICO (logs 2026-12-21 19:01-19:04):
+- Bug E sigue activo: delays 50/100ms insuficientes en Cubot API 36.
+- Assymetria BLE: Xiaomi->Cubot OK, Cubot->Xiaomi falla con status=1.
+- NO_RESPONSE queued=true tratado como exito -> bundle nunca llega a Xiaomi.
+- ACK timeout 3500ms tratado como exito -> falsos positivos.
+- Commit 82d7a697 (Fase 2a) fue solo bitacora, codigo nunca se aplico.
+
+QUE SE HIZO (5 fixes):
+1. Delays 50->500ms con backoff 500/1000/2000ms (2 loops).
+2. writeTypes 3->4 intentos, todos DEFAULT (elimina NO_RESPONSE como fallback).
+3. GATT_BUSY log (era writeCharacteristic false queued).
+4. NO_RESPONSE ahora retorna false (honesto: queued no = entregado).
+5. ACK timeout ahora retorna false (honesto: sin confirmacion = fallo).
+6. Cache invalidation en fallo definitivo (single + multi-frag).
+
+EFECTO: BleManager ya no "miente" sobre exito. TransportManager recibe false -> message PENDING -> retry. Bundle que falla en fragment 2 -> cache invalidated -> proximo send reconecta GATT.
+
+DEUDA: asimetria Cubot->Xiaomi (status=1 2 veces en todos los writes) puede ser limitacion GATT server Xiaomi API 30. Con retry 500/1000/2000ms + cache invalidation deberia funcionar eventualmente. Si no, investigar mas.
+──────────────────────────────

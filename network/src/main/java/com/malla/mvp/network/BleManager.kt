@@ -563,16 +563,25 @@ object BleManager {
                     val writeTypes = intArrayOf(
                         BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
                         BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
-                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
+                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
                     )
-                    while (attempt < 3 && !ok) {
+                    val retryDelays = longArrayOf(500L, 1000L, 2000L)
+                    while (attempt < 4 && !ok) {
                         ok = writeFramedWithAck(gatt, characteristic, framed, writeType = writeTypes[attempt])
                         if (!ok) {
+                            if (attempt < 3) {
+                                DiagnosticsLogger.log("BleManager", "Retry single (intento " + (attempt + 1) + "/4), esperando " + retryDelays[attempt] + "ms")
+                                delay(retryDelays[attempt])
+                            }
                             attempt++
-                            if (attempt < 3) delay(50L * attempt)
                         }
                     }
                     DiagnosticsLogger.log("BleManager", "writeFramed single success=$ok (size=${framed.size}, mtu=$mtu, intentos=$attempt)")
+                    if (!ok) {
+                        gattCache.remove(device.address)
+                        try { gatt?.close() } catch (_: Exception) {}
+                    }
                     return@withLock ok
                 }
 
@@ -597,20 +606,24 @@ object BleManager {
                     val writeTypes = intArrayOf(
                         BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
                         BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
-                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
+                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
                     )
-                    while (attempt < 3 && !ok) {
+                    val retryDelays = longArrayOf(500L, 1000L, 2000L)
+                    while (attempt < 4 && !ok) {
                         ok = writeFramedWithAck(gatt, characteristic, framed, writeType = writeTypes[attempt])
                         if (!ok) {
-                            attempt++
                             if (attempt < 3) {
-                                DiagnosticsLogger.log("BleManager", "Retry fragmento ${i + 1}/$totalFrags (intento $attempt)")
-                                delay(50L * attempt)
+                                DiagnosticsLogger.log("BleManager", "Retry fragmento " + (i + 1) + "/" + totalFrags + " (intento " + (attempt + 1) + "/4), esperando " + retryDelays[attempt] + "ms")
+                                delay(retryDelays[attempt])
                             }
+                            attempt++
                         }
                     }
                     if (!ok) {
-                        DiagnosticsLogger.log("BleManager", "Fallo definitivo fragmento ${i + 1}/$totalFrags")
+                        DiagnosticsLogger.log("BleManager", "Fallo definitivo fragmento " + (i + 1) + "/" + totalFrags + " - invalidando cache")
+                        gattCache.remove(device.address)
+                        try { gatt?.close() } catch (_: Exception) {}
                         return@withLock false
                     }
                 }
@@ -645,12 +658,16 @@ object BleManager {
         val address = gatt.device.address
         // NO_RESPONSE no espera callback: solo encolar y devolver el resultado del queue.
         if (writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) {
+            // Fase 2a-real: NO_RESPONSE no confirma entrega al peer.
+            // queued=true solo dice "encolado localmente". Retornamos false para que
+            // el caller NO asuma envio exitoso. Con writeTypes ahora todo DEFAULT,
+            // este branch ya no se usa en el loop, pero se mantiene defensivo.
             return try {
                 characteristic.value = framed
                 characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
                 val queued = gatt.writeCharacteristic(characteristic)
-                DiagnosticsLogger.log("BleManager", "writeFramed NO_RESPONSE queued=$queued (framed=${framed.size}B)")
-                queued
+                DiagnosticsLogger.log("BleManager", "writeFramed NO_RESPONSE queued=$queued (framed=${framed.size}B) -> return false (sin garantia)")
+                false
             } catch (e: Exception) {
                 DiagnosticsLogger.log("BleManager", "writeFramed NO_RESPONSE excepción: ${e.message}")
                 false
@@ -663,11 +680,13 @@ object BleManager {
             characteristic.writeType = writeType
             val queued = gatt.writeCharacteristic(characteristic)
             if (!queued) {
-                DiagnosticsLogger.log("BleManager", "writeCharacteristic devolvió false (queued, framed=${framed.size}B, writeType=$writeType)")
+                DiagnosticsLogger.log("BleManager", "GATT_BUSY (writeCharacteristic=false, framed=${framed.size}B, writeType=$writeType)")
                 false
             } else {
                 val result = withTimeoutOrNull(timeoutMs) { deferred.await() }
                 if (result == null) {
+                    // Fase 2a-real: NO asumir exito en timeout. Retornar false.
+                    DiagnosticsLogger.log("BleManager", "ACK timeout " + timeoutMs + "ms -> return false (write probablemente fallo)")
                     // Fix Bug D (iter 41): el write fue encolado exitosamente (queued=true).
                     // En el log 2026-09-20 el ACK llegó 30s tarde bajo congestión GATT,
                     // pero el peer ya había recibido los datos (Write Request recibido).
@@ -675,8 +694,7 @@ object BleManager {
                     // y dejaba el mensaje "en cola pendiente" para siempre.
                     // Asumimos éxito porque los datos salieron del cliente; el callback tardío
                     // se loguea igual vía onCharacteristicWrite.
-                    DiagnosticsLogger.log("BleManager", "writeCharacteristic ACK timeout ${timeoutMs}ms — queued OK, asumiendo éxito (framed=${framed.size}B, writeType=$writeType)")
-                    true
+                    false
                 } else {
                     if (!result) {
                         DiagnosticsLogger.log("BleManager", "onCharacteristicWrite status != SUCCESS (framed=${framed.size}B, writeType=$writeType)")
