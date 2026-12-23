@@ -100,6 +100,26 @@ object MessageReceiver {
                                     DiagnosticsLogger.log(TAG, "[WARMUP] Error enviando: ${e.message}")
                                 }
                             }
+
+                            // Fase 2e: bundle mutuo — si somos responder sin ratchet y no
+                            // hemos enviado nuestro bundle, enviarlo para destrabar el handshake.
+                            if (!ChatCryptoManager.hasActiveRatchet(context, senderId) &&
+                                !ChatCryptoManager.shouldInitiate(senderId) &&
+                                !ChatCryptoManager.hasBundleSent(senderId)) {
+                                DiagnosticsLogger.log(TAG, "[BUNDLE-SYNC] Responder sin ratchet - enviando bundle mutuo a $senderId")
+                                val trigger = MeshMessage(
+                                    senderId = IdentityManager.getIdentityId(),
+                                    content = "__BUNDLE_SYNC__",
+                                    type = "read_all",
+                                    timestamp = System.currentTimeMillis()
+                                )
+                                try {
+                                    val sent = TransportManager.send(senderId, trigger)
+                                    DiagnosticsLogger.log(TAG, "[BUNDLE-SYNC] Trigger " + (if (sent) "enviado" else "fallido") + " a $senderId")
+                                } catch (e2: Exception) {
+                                    DiagnosticsLogger.log(TAG, "[BUNDLE-SYNC] Error: ${e2.message}")
+                                }
+                            }
                         } catch (e: Exception) {
                             DiagnosticsLogger.log(TAG, "[BUNDLE] Error parseando bundle_exchange de $senderId: ${e.message}")
                         }

@@ -23,6 +23,7 @@ import java.util.UUID
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 object InvitationManager {
     private var appContext: Context? = null
@@ -298,20 +299,33 @@ object InvitationManager {
             DiagnosticsLogger.log("InvitationManager", "[sendAcceptance] Enviado por TCP a ${invitation.senderUserId}")
             return
         }
-        // Fallback BLE
-        val targetDevice = ProximityEngine.nearbyUsers.value
-            .firstOrNull { it.userId == invitation.senderUserId }
-            ?.bluetoothDevice
-        if (targetDevice == null) {
-            DiagnosticsLogger.log("InvitationManager", "[sendAcceptance] SIN device BLE ni TCP para emisor ${invitation.senderUserId}")
-            return
+        // Fase 2d: retry con backoff — ventana 30 intentos x 2s = 60s
+        val maxAttempts = 30
+        val delayMs = 2000L
+        for (attempt in 1..maxAttempts) {
+            if (attempt > 1) {
+                if (trySendViaTcp(invitation.senderUserId, payload, "accept")) {
+                    DiagnosticsLogger.log("InvitationManager", "[sendAcceptance] Enviado por TCP en intento $attempt")
+                    return
+                }
+            }
+            val targetDevice = ProximityEngine.nearbyUsers.value
+                .firstOrNull { it.userId == invitation.senderUserId }
+                ?.bluetoothDevice
+            if (targetDevice != null) {
+                val ok = BleManager.connectAndWriteData(
+                    targetDevice,
+                    BleTransport.INVITE_CHAR_UUID,
+                    payload.toByteArray(Charsets.UTF_8)
+                )
+                DiagnosticsLogger.log("InvitationManager", "[sendAcceptance] connectAndWriteData resultado=$ok (intento $attempt)")
+                if (ok) return
+            } else if (attempt == 1 || attempt % 5 == 0) {
+                DiagnosticsLogger.log("InvitationManager", "[sendAcceptance] peer no en nearby (intento $attempt/$maxAttempts) - esperando ${delayMs}ms")
+            }
+            if (attempt < maxAttempts) delay(delayMs)
         }
-        val ok = BleManager.connectAndWriteData(
-            targetDevice,
-            BleTransport.INVITE_CHAR_UUID,
-            payload.toByteArray(Charsets.UTF_8)
-        )
-        DiagnosticsLogger.log("InvitationManager", "[sendAcceptance] connectAndWriteData resultado=$ok")
+        DiagnosticsLogger.log("InvitationManager", "[sendAcceptance] FALLO definitivo tras $maxAttempts intentos para ${invitation.senderUserId}")
     }
 
     /**

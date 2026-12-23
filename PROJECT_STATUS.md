@@ -3893,3 +3893,23 @@ Ahora aplicado:
 
 EFECTO: Cubot->Xiaomi multi-frag pasa por 2x DEFAULT fail (1.5s) -> NO_RESPONSE queued=true -> bundle llega. Handshake completa. Mensajes cifrados fluyen.
 ──────────────────────────────
+
+── FASE 2d+2e (v2) — fix Bug A (ACCEPT retry) + Bug B (bundle mutuo) ──
+Compilacion: BUILD SUCCESSFUL.
+HEAD previo: 11f45656 (Fase 2a-v4).
+
+CORRECCION: intento previo fallo por 3 errores:
+- hasBundleSent duplicado (paste corruption, python ejecutado 2 veces)
+- import kotlinx.coroutines.delay faltante en InvitationManager
+- BUNDLE-SYNC duplicado en MessageReceiver
+Rollback via git checkout. Fix re-aplicado con idempotencia:
+- Check "FALLO definitivo tras" / "fun hasBundleSent" / "BUNDLE-SYNC" antes de aplicar
+- Import delay agregado ANTES del retry
+
+QUE SE HIZO:
+1. InvitationManager.sendAcceptance: retry 30x x 2s = 60s.
+2. ChatCryptoManager.hasBundleSent(contactId) nuevo.
+3. MessageReceiver: bloque BUNDLE-SYNC tras recibir bundle (responder sin ratchet).
+
+EFECTO: flujo invitar->aceptar->mensaje sin QR, sin que el Cubot inicie.
+──────────────────────────────

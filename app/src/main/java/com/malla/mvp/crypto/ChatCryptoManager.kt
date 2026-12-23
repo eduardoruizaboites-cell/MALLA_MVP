@@ -87,6 +87,8 @@ object ChatCryptoManager {
         bundleSentFlags.remove(contactId)
     }
 
+    fun hasBundleSent(contactId: String): Boolean = bundleSentFlags.containsKey(contactId)
+
     private val forceResetSet: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     fun resetRatchet(contactId: String) {
