@@ -666,8 +666,10 @@ object BleManager {
                 characteristic.value = framed
                 characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
                 val queued = gatt.writeCharacteristic(characteristic)
-                DiagnosticsLogger.log("BleManager", "writeFramed NO_RESPONSE queued=$queued (framed=${framed.size}B) -> return false (sin garantia)")
-                false
+                // Fase 2a-real v2: NO_RESPONSE = workaround para Android 11 server que no envia GATT ACK
+                // en multi-fragment. queued=true = "aceptado por stack BLE local". Datos suelen llegar.
+                DiagnosticsLogger.log("BleManager", "writeFramed NO_RESPONSE queued=$queued (framed=${framed.size}B) [workaround Android 11]")
+                queued
             } catch (e: Exception) {
                 DiagnosticsLogger.log("BleManager", "writeFramed NO_RESPONSE excepción: ${e.message}")
                 false

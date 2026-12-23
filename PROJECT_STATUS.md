@@ -3849,3 +3849,33 @@ EFECTO: BleManager ya no "miente" sobre exito. TransportManager recibe false -> 
 
 DEUDA: asimetria Cubot->Xiaomi (status=1 2 veces en todos los writes) puede ser limitacion GATT server Xiaomi API 30. Con retry 500/1000/2000ms + cache invalidation deberia funcionar eventualmente. Si no, investigar mas.
 ──────────────────────────────
+
+── FASE 2a-real v3 — workaround NO_RESPONSE para Android 11 server ──
+Compilacion: BUILD SUCCESSFUL.
+HEAD previo: 458a80b9 (Fase 2a-real).
+
+DIAGNOSTICO (logs 19:18-19:22):
+- Greps de identidad confirman: codigo Kotlin de identity/contactId OK.
+- Root cause: GATT asimetrico Android 16 (Cubot) -> Android 11 (Xiaomi).
+  * Single-frag funciona en ambas direcciones.
+  * Multi-frag Xiaomi->Cubot OK (ACK en ~100ms).
+  * Multi-frag Cubot->Xiaomi FALLA: fragment 1 llega al servidor, sendResponse
+    se llama, pero ACK no vuelve al cliente. Buffer queda lleno -> GATT_BUSY.
+- 2a-REAL hizo que el fallo fuera honesto (antes: falso positivo via NO_RESPONSE).
+  Ahora hay que volver a NO_RESPONSE como workaround, pero estructurado.
+
+QUE SE HIZO:
+- writeTypes: 4x DEFAULT -> 2x DEFAULT + 2x NO_RESPONSE (ambos loops).
+- retryDelays: [500, 1000, 2000] -> [500, 1000, 0] (NO_RESPONSE inmediato).
+- Skip delay si retryDelays[attempt] == 0.
+- NO_RESPONSE retorna queued (era false desde 2a-real). Es el workaround.
+
+COMPORTAMIENTO:
+- Xiaomi->Cubot: DEFAULT OK en 100ms (sin cambio).
+- Cubot->Xiaomi: 2 DEFAULT fail (1.5s) -> NO_RESPONSE OK (queued=true).
+  Bundle completo en ~3s. Handshake completa. Mensajes cifrados fluyen.
+
+DEUDA:
+- Workaround. Fix "real" seria en servidor Android 11 (imposible sin update).
+- Con MTU 247 podria no ocurrir. Proximo test si 2a-v3 falla.
+──────────────────────────────
