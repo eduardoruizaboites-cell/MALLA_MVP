@@ -3879,3 +3879,17 @@ DEUDA:
 - Workaround. Fix "real" seria en servidor Android 11 (imposible sin update).
 - Con MTU 247 podria no ocurrir. Proximo test si 2a-v3 falla.
 ──────────────────────────────
+
+── FASE 2a-v4 — fix REAL de writeTypes (5cba8b94 fue parcial) ──
+Compilacion: BUILD SUCCESSFUL.
+HEAD previo: 5cba8b94 (Fase 2a-v3 PARCIAL).
+
+CORRECCION: el commit 5cba8b94 declaro "2x DEFAULT + 2x NO_RESPONSE" pero solo aplico Chunk 2 (NO_RESPONSE retorna queued). Chunk 1 aborto con ABORT-1a n=2 porque el patron de writeTypes aparecia 2 veces (single + multi-frag). El fix no funcionaba: NO_RESPONSE nunca se llamaba.
+
+Ahora aplicado:
+- writeTypes: 4x DEFAULT -> 2x DEFAULT + 2x NO_RESPONSE (reemplazo global, 2 sitios).
+- retryDelays: [500,1000,2000] -> [500,1000,0].
+- Skip delay si retryDelays[attempt]==0 (2 sitios).
+
+EFECTO: Cubot->Xiaomi multi-frag pasa por 2x DEFAULT fail (1.5s) -> NO_RESPONSE queued=true -> bundle llega. Handshake completa. Mensajes cifrados fluyen.
+──────────────────────────────

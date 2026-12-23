@@ -560,17 +560,18 @@ object BleManager {
                     var ok = false
                     var attempt = 0
                     // Intento 1-2: WRITE_TYPE_DEFAULT (con ACK). Intento 3: NO_RESPONSE (fallback).
+                    // Fase 2a-real v3: 2x DEFAULT (honest ACK) + 2x NO_RESPONSE (workaround Android 11)
                     val writeTypes = intArrayOf(
                         BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
                         BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
-                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
-                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,
+                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
                     )
-                    val retryDelays = longArrayOf(500L, 1000L, 2000L)
+                    val retryDelays = longArrayOf(500L, 1000L, 0L)
                     while (attempt < 4 && !ok) {
                         ok = writeFramedWithAck(gatt, characteristic, framed, writeType = writeTypes[attempt])
                         if (!ok) {
-                            if (attempt < 3) {
+                            if (attempt < 3 && retryDelays[attempt] > 0L) {
                                 DiagnosticsLogger.log("BleManager", "Retry single (intento " + (attempt + 1) + "/4), esperando " + retryDelays[attempt] + "ms")
                                 delay(retryDelays[attempt])
                             }
@@ -603,17 +604,18 @@ object BleManager {
                     System.arraycopy(data, start, framed, 4, chunkSize)
                     var ok = false
                     var attempt = 0
+                    // Fase 2a-real v3: 2x DEFAULT (honest ACK) + 2x NO_RESPONSE (workaround Android 11)
                     val writeTypes = intArrayOf(
                         BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
                         BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
-                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
-                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,
+                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
                     )
-                    val retryDelays = longArrayOf(500L, 1000L, 2000L)
+                    val retryDelays = longArrayOf(500L, 1000L, 0L)
                     while (attempt < 4 && !ok) {
                         ok = writeFramedWithAck(gatt, characteristic, framed, writeType = writeTypes[attempt])
                         if (!ok) {
-                            if (attempt < 3) {
+                            if (attempt < 3 && retryDelays[attempt] > 0L) {
                                 DiagnosticsLogger.log("BleManager", "Retry fragmento " + (i + 1) + "/" + totalFrags + " (intento " + (attempt + 1) + "/4), esperando " + retryDelays[attempt] + "ms")
                                 delay(retryDelays[attempt])
                             }
