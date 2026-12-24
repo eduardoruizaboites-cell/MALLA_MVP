@@ -604,10 +604,14 @@ object BleManager {
                     System.arraycopy(data, start, framed, 4, chunkSize)
                     var ok = false
                     var attempt = 0
-                    // Fase 2a-real v3: 2x DEFAULT (honest ACK) + 2x NO_RESPONSE (workaround Android 11)
+                    // Fase 2g: multi-frag con DEFAULT falla — peer server no envia ACK de frag 0 a tiempo
+                    // (stack congestionado por client-writes concurrentes), timeout 3.5s deja op pendiente
+                    // en el stack, siguientes attempts reciben GATT_BUSY. NO_RESPONSE desde el primer intento
+                    // evita el timeout y entrega via ATT Write Command (peer procesa responseNeeded=false).
+                    // Single-fragment mantiene DEFAULT (ACK < 100ms, funciona).
                     val writeTypes = intArrayOf(
-                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
-                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
+                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,
+                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,
                         BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,
                         BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
                     )

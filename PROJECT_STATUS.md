@@ -3947,3 +3947,10 @@ Fase 2f aplicada: fix de cache UI en MeshChatViewModel.loadConversation.
 Root cause: early return cuando _conversationId.value == convId dejaba _messages stale.
 Fix: refreshMessages se ejecuta siempre; solo se limpia _messages si cambia la conversación.
 Verificación: :app:assembleDebug BUILD SUCCESSFUL.
+
+── CIERRE FASE 2g — 2026-12-24 ──
+Fix concurrencia GATT en BleManager.connectAndWriteData (multi-fragmento).
+Root cause: DEFAULT con timeout 3.5s dejaba op GATT pendiente en el stack cuando el peer no enviaba ACK de frag 0 a tiempo (stack congestionado). Subsecuentes attempts recibían GATT_BUSY (writeCharacteristic=false). Bundle_exchange 871B nunca se reensamblaba en Xiaomi → sin ratchet → mensajes en FALLBACK_QUEUED.
+Fix: writeTypes multi-frag cambiado a NO_RESPONSE x4 (ATT Write Command, responseNeeded=false). Single-frag mantiene DEFAULT.
+Archivo: network/src/main/java/com/malla/mvp/network/BleManager.kt (ruta real, módulo :network, no :app).
+Verificación: :app:assembleDebug BUILD SUCCESSFUL in 2m 8s. Pendiente prueba en device.
