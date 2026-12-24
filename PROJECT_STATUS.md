@@ -3913,3 +3913,31 @@ QUE SE HIZO:
 
 EFECTO: flujo invitar->aceptar->mensaje sin QR, sin que el Cubot inicie.
 ──────────────────────────────
+
+── CIERRE SESIÓN 16 — 2026-12-23 ──
+Verificación final en device PASS (logs 2026-12-23 18:10-18:19).
+
+HITOS VERIFICADOS EN DEVICE:
+- Crypto E2E: X3DH + Double Ratchet (5+5 mensajes cifrados bidireccionales)
+- Workaround GATT (Fase 2a-v4): bundle 875B pasó Android 16 → Android 11
+- Fase 2c: retry post-handshake OK tras X3DH responder
+- Fase 2d: ACCEPT retry (intento 11/30 → éxito)
+- Fase 2e: bundle mutuo (responder envía bundle sin QR)
+- Session reset: SESSION_RESET + banner + re-handshake + mensajes post-reset
+
+ESTADO FINAL AL CIERRE:
+- HEAD: dbe71762 (tag cierre-fase-2de), origin sincronizado
+- Working tree: clean
+- Prioridad #1: ~95% (gaps: Bug F + 1d/1e multi-hop)
+- Seguridad vs Signal: ~65-70/100
+
+PENDIENTE SESIÓN 17 (inmediato):
+- Fase 2f: fix cache UI (MeshChatViewModel.loadConversation early return)
+- 3 issues reportados = 1 bug, fix de 4 líneas listo
+- Ver informe de continuidad Sesión 16→17
+
+PRÓXIMOS BLOQUES CRÍTICOS (orden):
+- Safety Numbers con QR (gap seguridad #1 vs Signal)
+- Bug F (firstOrNull device)
+- 1d/1e (multi-hop store-and-forward) → Prioridad #1 al 100%
+──────────────────────────────
