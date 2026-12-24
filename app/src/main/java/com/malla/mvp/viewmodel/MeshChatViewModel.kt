@@ -100,14 +100,16 @@ class MeshChatViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun loadConversation(convId: String) {
-        if (_conversationId.value == convId) return
+        val isSameConv = _conversationId.value == convId
         _conversationId.value = convId
-        _messages.value = emptyList()
-        refreshMessages(convId)
-        loadPolls(convId)
-        initEncryption(convId)
-        // Notificar al peer que abrimos la conversación → enviará ACK=2 (read)
-        MallaEventBus.conversationOpened.tryEmit(convId)
+        if (!isSameConv) {
+            _messages.value = emptyList()
+            loadPolls(convId)
+            initEncryption(convId)
+            // Notificar al peer que abrimos la conversación → enviará ACK=2 (read)
+            MallaEventBus.conversationOpened.tryEmit(convId)
+        }
+        refreshMessages(convId)  // SIEMPRE, incluso isSameConv
     }
 
     private fun initEncryption(convId: String) {

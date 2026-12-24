@@ -3941,3 +3941,9 @@ PRÓXIMOS BLOQUES CRÍTICOS (orden):
 - Bug F (firstOrNull device)
 - 1d/1e (multi-hop store-and-forward) → Prioridad #1 al 100%
 ──────────────────────────────
+
+── CIERRE SESIÓN 17 — 2026-12-23 ──
+Fase 2f aplicada: fix de cache UI en MeshChatViewModel.loadConversation.
+Root cause: early return cuando _conversationId.value == convId dejaba _messages stale.
+Fix: refreshMessages se ejecuta siempre; solo se limpia _messages si cambia la conversación.
+Verificación: :app:assembleDebug BUILD SUCCESSFUL.
