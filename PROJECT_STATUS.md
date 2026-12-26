@@ -3954,3 +3954,9 @@ Root cause: DEFAULT con timeout 3.5s dejaba op GATT pendiente en el stack cuando
 Fix: writeTypes multi-frag cambiado a NO_RESPONSE x4 (ATT Write Command, responseNeeded=false). Single-frag mantiene DEFAULT.
 Archivo: network/src/main/java/com/malla/mvp/network/BleManager.kt (ruta real, módulo :network, no :app).
 Verificación: :app:assembleDebug BUILD SUCCESSFUL in 2m 8s. Pendiente prueba en device.
+
+── CIERRE FASE 2h — 2026-12-26 ──
+Fix INVALID_HANDLE (status=1) en BleManager cliente BLE. Causa: handle obsoleto en Cubot al escribir a Xiaomi (típico de doble conexión BleTransport auto-connect + BleManager).
+Cambios (3): (1) onCharacteristicWrite detecta status=1 e invalida gattCache + cierra gatt; (2) retry loop single-frag aborta si gatt invalidado; (3) retry loop multi-frag aborta si gatt invalidado.
+Efecto esperado: caller recibe false en el write con handle roto y reintenta con gatt fresco en próxima llamada, en lugar de seguir con NO_RESPONSE workaround sobre un handle inválido.
+Verificación: :app:assembleDebug BUILD SUCCESSFUL in 2m 18s. Pendiente prueba en device.

@@ -569,6 +569,12 @@ object BleManager {
                     )
                     val retryDelays = longArrayOf(500L, 1000L, 0L)
                     while (attempt < 4 && !ok) {
+                        // Fase 2h: si el gatt fue invalidado (status=1 previo), abortar y
+                        // dejar que el caller reintente con gatt fresco.
+                        if (gattCache[device.address] !== gatt) {
+                            DiagnosticsLogger.log("BleManager", "Gatt invalidado durante retry single; abortando para reestablecer")
+                            return@withLock false
+                        }
                         ok = writeFramedWithAck(gatt, characteristic, framed, writeType = writeTypes[attempt])
                         if (!ok) {
                             if (attempt < 3 && retryDelays[attempt] > 0L) {
@@ -617,6 +623,11 @@ object BleManager {
                     )
                     val retryDelays = longArrayOf(500L, 1000L, 0L)
                     while (attempt < 4 && !ok) {
+                        // Fase 2h: si el gatt fue invalidado, abortar y dejar que el caller reintente.
+                        if (gattCache[device.address] !== gatt) {
+                            DiagnosticsLogger.log("BleManager", "Gatt invalidado durante retry fragmento " + (i + 1) + "/" + totalFrags + "; abortando")
+                            return@withLock false
+                        }
                         ok = writeFramedWithAck(gatt, characteristic, framed, writeType = writeTypes[attempt])
                         if (!ok) {
                             if (attempt < 3 && retryDelays[attempt] > 0L) {
@@ -787,6 +798,13 @@ object BleManager {
                         try { gatt?.close() } catch (_: Exception) {}
                         writeError133Count.remove(address)
                     }
+                } else if (status == 1) {
+                    // Fase 2h: INVALID_HANDLE. Handle obsoleto (típicamente doble conexión
+                    // BleTransport + BleManager al mismo device). Invalidar cache para forzar
+                    // re-establecimiento en el próximo intento.
+                    DiagnosticsLogger.log("BleManager", "INVALID_HANDLE (status=1) en $address; invalidando gattCache")
+                    gattCache.remove(address)
+                    try { gatt?.close() } catch (_: Exception) {}
                 } else if (ok) {
                     writeError133Count.remove(address)
                 }
