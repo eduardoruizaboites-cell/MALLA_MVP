@@ -3965,3 +3965,8 @@ Verificación: :app:assembleDebug BUILD SUCCESSFUL in 2m 18s. Pendiente prueba e
 Fix ACK timeout en single-frag de BleManager. Causa: DEFAULT espera ACK 3.5s y deja op GATT pendiente en el stack BLE de Cubot (Android 16). Retries reciben GATT_BUSY, NO_RESPONSE falla con queued=false, timeout final rompe la cascada y resetea ratchet.
 Cambios (2): (1) single-frag writeTypes tambien a NO_RESPONSE x4 (evita el wait 3.5s); (2) ACK timeout invalida gattCache y cierra gatt (defensivo, evita stack bloqueado).
 Verificación: :app:assembleDebug BUILD SUCCESSFUL. Pendiente prueba en device.
+
+── CIERRE FASE 2j — 2026-12-26 ──
+Fix saturacion stack BLE en multi-frag NO_RESPONSE. Causa: writeFramedWithAck retornaba inmediatamente con queued=true sin esperar callback local; el loop lanzaba 68 fragmentos mas rapido de lo que el stack procesa (~3 ops) -> queued=false tras fragmento 4/68, retries con delay 500ms, imagen 34KB = 30-60s.
+Fix: en writeFramedWithAck NO_RESPONSE esperar CompletableDeferred local (timeout 1500ms) que completa onCharacteristicWrite (callback local, no ACK de peer). Serializa fragmentos. Estimado 68 frags x ~10ms = <2s total.
+Verificación: :app:assembleDebug BUILD SUCCESSFUL. Pendiente prueba en device.

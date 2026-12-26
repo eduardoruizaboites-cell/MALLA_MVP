@@ -676,23 +676,36 @@ object BleManager {
             return false
         }
         val address = gatt.device.address
-        // NO_RESPONSE no espera callback: solo encolar y devolver el resultado del queue.
         if (writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) {
-            // Fase 2a-real: NO_RESPONSE no confirma entrega al peer.
-            // queued=true solo dice "encolado localmente". Retornamos false para que
-            // el caller NO asuma envio exitoso. Con writeTypes ahora todo DEFAULT,
-            // este branch ya no se usa en el loop, pero se mantiene defensivo.
+            // Fase 2j: NO_RESPONSE no espera ACK del PEER, pero Android SI dispara
+            // onCharacteristicWrite LOCAL cuando el fragmento sale del stack. Sin esperar
+            // ese callback, el loop lanza fragmentos mas rapido de lo que el stack puede
+            // procesar -> queued=false tras ~3 fragments (log 26 dic: fragmento 4/68 fallo).
+            // Esperamos el callback local (timeout 1500ms) para serializar y evitar saturacion.
+            val deferred = CompletableDeferred<Boolean>()
+            writeAckDeferreds[address] = deferred
             return try {
                 characteristic.value = framed
                 characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
                 val queued = gatt.writeCharacteristic(characteristic)
-                // Fase 2a-real v2: NO_RESPONSE = workaround para Android 11 server que no envia GATT ACK
-                // en multi-fragment. queued=true = "aceptado por stack BLE local". Datos suelen llegar.
-                DiagnosticsLogger.log("BleManager", "writeFramed NO_RESPONSE queued=$queued (framed=${framed.size}B) [workaround Android 11]")
-                queued
+                if (!queued) {
+                    DiagnosticsLogger.log("BleManager", "writeFramed NO_RESPONSE queued=false (framed=${framed.size}B) [stack lleno]")
+                    false
+                } else {
+                    val result = withTimeoutOrNull(1500L) { deferred.await() }
+                    if (result == null) {
+                        DiagnosticsLogger.log("BleManager", "NO_RESPONSE callback local timeout 1500ms (framed=${framed.size}B)")
+                        false
+                    } else {
+                        DiagnosticsLogger.log("BleManager", "writeFramed NO_RESPONSE local_ok=$result (framed=${framed.size}B)")
+                        result
+                    }
+                }
             } catch (e: Exception) {
                 DiagnosticsLogger.log("BleManager", "writeFramed NO_RESPONSE excepción: ${e.message}")
                 false
+            } finally {
+                writeAckDeferreds.remove(address)
             }
         }
         val deferred = kotlinx.coroutines.CompletableDeferred<Boolean>()
