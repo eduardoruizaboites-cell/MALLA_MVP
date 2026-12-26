@@ -3960,3 +3960,8 @@ Fix INVALID_HANDLE (status=1) en BleManager cliente BLE. Causa: handle obsoleto 
 Cambios (3): (1) onCharacteristicWrite detecta status=1 e invalida gattCache + cierra gatt; (2) retry loop single-frag aborta si gatt invalidado; (3) retry loop multi-frag aborta si gatt invalidado.
 Efecto esperado: caller recibe false en el write con handle roto y reintenta con gatt fresco en próxima llamada, en lugar de seguir con NO_RESPONSE workaround sobre un handle inválido.
 Verificación: :app:assembleDebug BUILD SUCCESSFUL in 2m 18s. Pendiente prueba en device.
+
+── CIERRE FASE 2i — 2026-12-26 ──
+Fix ACK timeout en single-frag de BleManager. Causa: DEFAULT espera ACK 3.5s y deja op GATT pendiente en el stack BLE de Cubot (Android 16). Retries reciben GATT_BUSY, NO_RESPONSE falla con queued=false, timeout final rompe la cascada y resetea ratchet.
+Cambios (2): (1) single-frag writeTypes tambien a NO_RESPONSE x4 (evita el wait 3.5s); (2) ACK timeout invalida gattCache y cierra gatt (defensivo, evita stack bloqueado).
+Verificación: :app:assembleDebug BUILD SUCCESSFUL. Pendiente prueba en device.

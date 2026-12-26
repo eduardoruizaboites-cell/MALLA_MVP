@@ -559,11 +559,14 @@ object BleManager {
                     System.arraycopy(data, 0, framed, 4, data.size)
                     var ok = false
                     var attempt = 0
-                    // Intento 1-2: WRITE_TYPE_DEFAULT (con ACK). Intento 3: NO_RESPONSE (fallback).
-                    // Fase 2a-real v3: 2x DEFAULT (honest ACK) + 2x NO_RESPONSE (workaround Android 11)
+                    // Fase 2i: single-frag tambien a NO_RESPONSE. Verificado en log 26 dic:
+                    // DEFAULT+ACK timeout 3.5s deja la op GATT pendiente en el stack de Cubot
+                    // (Android 16) y los retries reciben GATT_BUSY. NO_RESPONSE evita el wait
+                    // y el timeout. Trade-off: sin confirmacion de ACK, pero DEFAULT ya no
+                    // funcionaba en este entorno (Xiaomi Android 11 server no responde a tiempo).
                     val writeTypes = intArrayOf(
-                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
-                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
+                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,
+                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,
                         BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,
                         BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
                     )
@@ -704,15 +707,12 @@ object BleManager {
             } else {
                 val result = withTimeoutOrNull(timeoutMs) { deferred.await() }
                 if (result == null) {
-                    // Fase 2a-real: NO asumir exito en timeout. Retornar false.
-                    DiagnosticsLogger.log("BleManager", "ACK timeout " + timeoutMs + "ms -> return false (write probablemente fallo)")
-                    // Fix Bug D (iter 41): el write fue encolado exitosamente (queued=true).
-                    // En el log 2026-09-20 el ACK llegó 30s tarde bajo congestión GATT,
-                    // pero el peer ya había recibido los datos (Write Request recibido).
-                    // Devolver false aquí rompía la cascada completa (broadcast/sendWithRetry/NONE)
-                    // y dejaba el mensaje "en cola pendiente" para siempre.
-                    // Asumimos éxito porque los datos salieron del cliente; el callback tardío
-                    // se loguea igual vía onCharacteristicWrite.
+                    // Fase 2i: ACK timeout -> invalidar gattCache y cerrar gatt.
+                    // El stack BLE queda con la op pendiente (GATT_BUSY en retries).
+                    // Invalidar fuerza reestablecimiento en proxima llamada.
+                    DiagnosticsLogger.log("BleManager", "ACK timeout " + timeoutMs + "ms -> invalidando gattCache (stack bloqueado)")
+                    gattCache.remove(address)
+                    try { gatt?.close() } catch (_: Exception) {}
                     false
                 } else {
                     if (!result) {
