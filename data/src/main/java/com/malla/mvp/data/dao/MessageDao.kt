@@ -21,6 +21,9 @@ interface MessageDao {
     @Query("UPDATE messages SET status = :status WHERE id = :messageId")
     suspend fun updateStatus(messageId: String, status: Int)
 
+    @Query("UPDATE messages SET mediaUri = :uri, mimeType = :mime WHERE id = :id")
+    suspend fun updateMediaUri(id: String, uri: String, mime: String)
+
     @Query("DELETE FROM messages WHERE id = :messageId")
     suspend fun deleteMessage(messageId: String)
 

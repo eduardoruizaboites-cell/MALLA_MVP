@@ -149,16 +149,46 @@ class MeshChatViewModel(application: Application) : AndroidViewModel(application
                             !isGarbageMessage(m.content) // Fix iter 58: filtro defensivo contra DB sucia
                     }
                     _messages.value = filtered.map { msg ->
-                        if (msg.encrypted && sessionKey != null) {
+                        var result = msg
+                        val contentProcessed: String = if (msg.encrypted && sessionKey != null) {
                             try {
-                                val decryptedContent = SessionCipher.decrypt(msg.content, sessionKey!!)
-                                com.malla.mvp.core.engine.LogBuffer.add("MeshChatVM", "[SEC] Descifrado OK para msg ${msg.id.take(8)}")
-                                msg.copy(content = decryptedContent)
+                                SessionCipher.decrypt(msg.content, sessionKey!!)
                             } catch (e: Exception) {
                                 com.malla.mvp.core.engine.LogBuffer.add("MeshChatVM", "[SEC] ERROR descifrando msg ${msg.id.take(8)}: ${e.message}")
-                                msg
+                                msg.content
                             }
-                        } else msg
+                        } else msg.content
+                        // Fase 2k: detectar prefijo de media
+                        if (contentProcessed.startsWith("__IMG__:") || contentProcessed.startsWith("__AUD__:")) {
+                            val parts = contentProcessed.split(":", limit = 3)
+                            val mimeType = parts.getOrNull(1) ?: ""
+                            val b64 = parts.getOrNull(2) ?: ""
+                            if (mimeType.isNotEmpty() && b64.isNotEmpty()) {
+                                if (msg.mediaUri == null) {
+                                    try {
+                                        val ext = if (mimeType.startsWith("audio/")) ".m4a" else ".jpg"
+                                        val file = java.io.File(getApplication<Application>().cacheDir, "malla_media_${msg.id}$ext")
+                                        file.writeBytes(Base64.decode(b64, Base64.NO_WRAP))
+                                        db?.messageDao()?.updateMediaUri(msg.id, file.absolutePath, mimeType)
+                                        result = msg.copy(mediaUri = file.absolutePath, mimeType = mimeType)
+                                        com.malla.mvp.core.engine.LogBuffer.add("MeshChatVM", "[SEC] Media guardada: ${file.name} (${mimeType})")
+                                    } catch (e: Exception) {
+                                        com.malla.mvp.core.engine.LogBuffer.add("MeshChatVM", "[SEC] Error guardando media: ${e.message}")
+                                        result = msg.copy(mimeType = mimeType)
+                                    }
+                                } else {
+                                    result = msg.copy(mimeType = mimeType)
+                                }
+                            } else {
+                                result = msg.copy(content = contentProcessed)
+                            }
+                        } else {
+                            if (msg.encrypted && sessionKey != null) {
+                                com.malla.mvp.core.engine.LogBuffer.add("MeshChatVM", "[SEC] Descifrado OK para msg ${msg.id.take(8)}")
+                            }
+                            result = msg.copy(content = contentProcessed)
+                        }
+                        result
                     }.map { MessageMapper.toMessageData(it) }
                     _pinnedMessage.value = _messages.value.firstOrNull { it.isPinned }
                     if (filtered.isNotEmpty()) {
@@ -307,38 +337,64 @@ class MeshChatViewModel(application: Application) : AndroidViewModel(application
     ) {
         val convId = _conversationId.value ?: return
         viewModelScope.launch {
-            val finalContent = if (encryptionEnabled && sessionKey != null) {
-                try {
-                    val encrypted = SessionCipher.encrypt(text.ifBlank { "📷 Imagen" }, sessionKey!!)
-                    com.malla.mvp.core.engine.LogBuffer.add("MeshChatVM", "[SEC] Cifrado AES-GCM OK. Ciphertext: ${encrypted.take(10)}...")
-                    encrypted
-                } catch (e: Exception) {
-                    com.malla.mvp.core.engine.LogBuffer.add("MeshChatVM", "[SEC] ERROR cifrando mensaje: ${e.message}")
-                    text.ifBlank { "📷 Imagen" }
-                }
-            } else {
-                com.malla.mvp.core.engine.LogBuffer.add("MeshChatVM", "[SEC] WARN: Enviando SIN cifrar (encryptionEnabled=$encryptionEnabled)")
-                text.ifBlank { "📷 Imagen" }
-            }
-            // Si hay imagen, comprimir y codificar en Base64 para que viaje en content
+            // Fase 2k: detectar media y comprimir a Base64
             var base64Image: String? = null
+            var mediaType: String? = null
             if (mediaUri != null) {
                 try {
                     val resolver = getApplication<Application>().contentResolver
                     val inputStream = resolver.openInputStream(Uri.parse(mediaUri)) ?: return@launch
-                    val bitmap = BitmapFactory.decodeStream(inputStream)
-                    inputStream.close()
-                    if (bitmap != null) {
-                        val scaled = Bitmap.createScaledBitmap(bitmap, 320, 320, false)
-                        val baos = java.io.ByteArrayOutputStream()
-                        scaled.compress(Bitmap.CompressFormat.JPEG, 70, baos)
-                        base64Image = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                    val isAudio = mediaUri.contains("audio", ignoreCase = true) ||
+                        mediaUri.endsWith(".m4a", ignoreCase = true) ||
+                        mediaUri.endsWith(".3gp", ignoreCase = true) ||
+                        mediaUri.endsWith(".aac", ignoreCase = true) ||
+                        mediaUri.endsWith(".ogg", ignoreCase = true)
+                    if (isAudio) {
+                        val bytes = inputStream.readBytes()
+                        inputStream.close()
+                        if (bytes.size > 500_000) {
+                            Log.w("MeshChatVM", "Audio demasiado grande (${bytes.size}B), abortando")
+                            return@launch
+                        }
+                        base64Image = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                        mediaType = "audio/mp4"
+                    } else {
+                        val bitmap = BitmapFactory.decodeStream(inputStream)
+                        inputStream.close()
+                        if (bitmap != null) {
+                            val scaled = Bitmap.createScaledBitmap(bitmap, 320, 320, false)
+                            val baos = java.io.ByteArrayOutputStream()
+                            scaled.compress(Bitmap.CompressFormat.JPEG, 70, baos)
+                            base64Image = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                            mediaType = "image/jpeg"
+                        }
                     }
                 } catch (e: Exception) {
-                    Log.e("MeshChatVM", "Error convirtiendo imagen a Base64", e)
+                    Log.e("MeshChatVM", "Error convirtiendo media a Base64", e)
                 }
             }
-            val contentToSend = base64Image ?: finalContent
+            // Fase 2k: SIEMPRE cifrar. Prefijo __IMG__ / __AUD__ dentro del plaintext
+            // para que el receptor sepa el tipo al descifrar.
+            val payloadToEncrypt = if (base64Image != null && mediaType != null) {
+                val prefix = if (mediaType.startsWith("image/")) "__IMG__" else "__AUD__"
+                "$prefix:$mediaType:$base64Image"
+            } else {
+                text.ifBlank { "📷 Imagen" }
+            }
+            val finalContent = if (encryptionEnabled && sessionKey != null) {
+                try {
+                    val encrypted = SessionCipher.encrypt(payloadToEncrypt, sessionKey!!)
+                    com.malla.mvp.core.engine.LogBuffer.add("MeshChatVM", "[SEC] Cifrado OK (${mediaType ?: "text"}). Ciphertext: ${encrypted.take(10)}...")
+                    encrypted
+                } catch (e: Exception) {
+                    com.malla.mvp.core.engine.LogBuffer.add("MeshChatVM", "[SEC] ERROR cifrando: ${e.message}")
+                    payloadToEncrypt
+                }
+            } else {
+                com.malla.mvp.core.engine.LogBuffer.add("MeshChatVM", "[SEC] WARN: SIN cifrar (encryptionEnabled=$encryptionEnabled)")
+                payloadToEncrypt
+            }
+            val contentToSend = finalContent
 
             val msg = MessageEntity(
                 id = UUID.randomUUID().toString(),
@@ -346,11 +402,12 @@ class MeshChatViewModel(application: Application) : AndroidViewModel(application
                 content = contentToSend,
                 isOwn = true,
                 expireAt = expireAt,
-                mediaUri = if (base64Image != null) null else mediaUri,
+                mediaUri = mediaUri,
                 viewOnce = viewOnce,
                 quotedMessageId = quotedMessageId,
                 quotedMessageContent = quotedMessageContent,
-                encrypted = encryptionEnabled
+                encrypted = encryptionEnabled && sessionKey != null,
+                mimeType = mediaType
             )
             db?.messageDao()?.insertMessage(msg)
             if (convId != "self_chat") {

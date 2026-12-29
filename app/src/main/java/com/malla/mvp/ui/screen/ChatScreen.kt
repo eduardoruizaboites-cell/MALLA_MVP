@@ -1615,15 +1615,15 @@ private fun BubbleContent(
             } else {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 220.dp)
+                        .widthIn(max = 250.dp)
+                        .heightIn(max = 300.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable { onImageClick(uri, null) }
                 ) {
                     AsyncImage(
                         model = uri,
                         contentDescription = "Imagen enviada",
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxWidth(),
                         contentScale = ContentScale.Crop
                     )
                 }
@@ -1634,8 +1634,8 @@ private fun BubbleContent(
                 bitmap = base64Bitmap.asImageBitmap(),
                 contentDescription = "Imagen recibida",
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 220.dp)
+                    .widthIn(max = 250.dp)
+                    .heightIn(max = 300.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .clickable {
                         onImageClick(null, base64Bitmap.asImageBitmap())

@@ -3970,3 +3970,10 @@ Verificación: :app:assembleDebug BUILD SUCCESSFUL. Pendiente prueba en device.
 Fix saturacion stack BLE en multi-frag NO_RESPONSE. Causa: writeFramedWithAck retornaba inmediatamente con queued=true sin esperar callback local; el loop lanzaba 68 fragmentos mas rapido de lo que el stack procesa (~3 ops) -> queued=false tras fragmento 4/68, retries con delay 500ms, imagen 34KB = 30-60s.
 Fix: en writeFramedWithAck NO_RESPONSE esperar CompletableDeferred local (timeout 1500ms) que completa onCharacteristicWrite (callback local, no ACK de peer). Serializa fragmentos. Estimado 68 frags x ~10ms = <2s total.
 Verificación: :app:assembleDebug BUILD SUCCESSFUL. Pendiente prueba en device.
+
+── CIERRE FASE 2k+2l+2m(parte 1) — 2026-12-29 ──
+Fase 2k: cifrado de media (imagen y audio). sendMessage ahora SIEMPRE cifra content con SessionCipher.encrypt; el payload lleva prefijo __IMG__:mimeType:b64 o __AUD__:mimeType:b64 dentro del plaintext. refreshMessages descifra, detecta prefijo, guarda Base64 a archivo local, actualiza mediaUri + mimeType en DB. ANTES: sendMessage descartaba el ciphertext si habia media (contentToSend = base64Image ?: finalContent) y la imagen viajaba en crudo por BLE.
+Fase 2l: mimeType poblado en MessageEntity. El receptor ya no cae en heuristica de Base64 para clasificar imagen vs audio. audio se detecta por extension (.m4a/.3gp/.aac/.ogg) o 'audio' en mediaUri.
+Fase 2m(parte 1): AsyncImage e Image en ChatScreen limitadas con widthIn(max=250.dp) en vez de fillMaxWidth. Corrige 'imagen muy grande'.
+Archivos: MeshChatViewModel.kt (sendMessage + refreshMessages), MessageDao.kt (updateMediaUri), ChatScreen.kt (BubbleContent x2).
+Verificación: :app:assembleDebug BUILD SUCCESSFUL in 2m 4s. Pendiente prueba en device.
