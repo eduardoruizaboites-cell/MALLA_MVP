@@ -151,6 +151,13 @@ object TransportManager {
                 put("messageId", message.messageId ?: "")
                 put("type", message.type ?: "chat")
                 put("timestamp", message.timestamp)
+                // Fase 2m(2): view-once + expire + quote ahora viajan por el wire BLE.
+                // Bug previo: el receptor leia default (false/null) porque estos campos
+                // no se serializaban en el JSON — view-once nunca funcionaba en receptor.
+                put("viewOnce", message.viewOnce)
+                message.expireAt?.let { put("expireAt", it) }
+                message.quotedMessageId?.let { put("quotedMessageId", it) }
+                message.quotedMessageContent?.let { put("quotedMessageContent", it) }
                 // El bundle ya NO se adjunta aquí. Se envía en un mensaje bundle_exchange separado.
             }.toString().toByteArray(Charsets.UTF_8)
             DiagnosticsLogger.log(TAG, "Intentando enviar por BLE: ${message.content.take(30)}")

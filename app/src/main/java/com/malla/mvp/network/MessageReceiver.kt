@@ -172,7 +172,14 @@ object MessageReceiver {
                         type = json.optString("type", "chat"),
                         messageId = json.optString("messageId", null),
                         senderName = senderNameFromJson,
-                        senderAvatarSeed = seedFromJson
+                        senderAvatarSeed = seedFromJson,
+                        // Fase 2m(2): leer campos que el sender ya serializa.
+                        // Compatibilidad: si el sender es viejo y no manda keys,
+                        // optBoolean/optString/has devuelven defaults seguros.
+                        viewOnce = json.optBoolean("viewOnce", false),
+                        expireAt = if (json.has("expireAt")) json.optLong("expireAt") else null,
+                        quotedMessageId = json.optString("quotedMessageId", "").takeIf { it.isNotBlank() },
+                        quotedMessageContent = json.optString("quotedMessageContent", "").takeIf { it.isNotBlank() }
                     )
                     DiagnosticsLogger.log(TAG, "BLE JSON recibido: senderId=${meshMsg.senderId}, content=${meshMsg.content.take(30)} (crypto=$cryptoType)")
                 } catch (_: Exception) {

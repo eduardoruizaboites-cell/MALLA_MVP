@@ -3977,3 +3977,10 @@ Fase 2l: mimeType poblado en MessageEntity. El receptor ya no cae en heuristica 
 Fase 2m(parte 1): AsyncImage e Image en ChatScreen limitadas con widthIn(max=250.dp) en vez de fillMaxWidth. Corrige 'imagen muy grande'.
 Archivos: MeshChatViewModel.kt (sendMessage + refreshMessages), MessageDao.kt (updateMediaUri), ChatScreen.kt (BubbleContent x2).
 Verificación: :app:assembleDebug BUILD SUCCESSFUL in 2m 4s. Pendiente prueba en device.
+
+── CIERRE FASE 2m(parte 2) — 2026-12-29 ──
+Fix view-once / quoted / expire via BLE. Root cause: TransportManager serializaba JSON BLE con solo 6 campos (senderId, content, crypto_type, messageId, type, timestamp). Faltaban viewOnce, expireAt, quotedMessageId, quotedMessageContent. MessageReceiver parses con optBoolean/optString sin esos campos -> defaults (false/null). Resultado: receptor veia viewOnce=false y renderizaba imagen directa sin 'toca para revelar'.
+Fix (2 cambios): (1) TransportManager.kt: agregar 4 puts al JSON BLE (put viewOnce, expireAt?.let, quotedMessageId?.let, quotedMessageContent?.let); (2) MessageReceiver.kt: leer 4 campos con optBoolean/optString/has + takeIf isNotBlank.
+Compatibilidad: retro total. Sender viejo -> receiver nuevo: defaults. Sender nuevo -> receiver viejo: keys ignoradas. Solo nuevo->nuevo tiene view-once funcional.
+Pendiente: TCP (NetworkService pipe-delimited) tiene el mismo bug pero formato distinto — fix separado para mantener retrocompat del wire format.
+Verificación: :app:assembleDebug BUILD SUCCESSFUL. Pendiente prueba en device.
