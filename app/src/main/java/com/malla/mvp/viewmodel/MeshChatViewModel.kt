@@ -344,7 +344,17 @@ class MeshChatViewModel(application: Application) : AndroidViewModel(application
                 try {
                     val resolver = getApplication<Application>().contentResolver
                     val inputStream = resolver.openInputStream(Uri.parse(mediaUri)) ?: return@launch
-                    val isAudio = mediaUri.contains("audio", ignoreCase = true) ||
+                    // Fase 2p: deteccion de audio robusta.
+                    // 1) resolver.getType() detecta MIME real (content:// SAF sin extension).
+                    // 2) contains("voice_") matchea archivos de VoiceRecorder que no terminan
+                    //    en .m4a/.3gp (bug reportado: Cubot enviaba audio como imagen porque
+                    //    el sender no detectaba isAudio; el receptor si tenia voice_ en su
+                    //    heuristica de render, pero el sender nunca marcaba __AUD__).
+                    val uri = Uri.parse(mediaUri)
+                    val mimeFromResolver = try { resolver.getType(uri) } catch (_: Exception) { null }
+                    val isAudio = mimeFromResolver?.startsWith("audio/") == true ||
+                        mediaUri.contains("audio", ignoreCase = true) ||
+                        mediaUri.contains("voice_", ignoreCase = true) ||
                         mediaUri.endsWith(".m4a", ignoreCase = true) ||
                         mediaUri.endsWith(".3gp", ignoreCase = true) ||
                         mediaUri.endsWith(".aac", ignoreCase = true) ||
@@ -362,7 +372,32 @@ class MeshChatViewModel(application: Application) : AndroidViewModel(application
                         val bitmap = BitmapFactory.decodeStream(inputStream)
                         inputStream.close()
                         if (bitmap != null) {
-                            val scaled = Bitmap.createScaledBitmap(bitmap, 320, 320, false)
+                            // Fase 2p: leer EXIF orientation y rotar antes de comprimir.
+                            // Bug: imagenes de camara acostadas en receptor porque createScaledBitmap
+                            // descarta el tag EXIF_ORIENTATION. Se lee el EXIF del URI original
+                            // y se aplica rotacion al bitmap en memoria antes del scale+compress.
+                            var rotated = bitmap
+                            try {
+                                resolver.openInputStream(uri)?.use { exifStream ->
+                                    val exif = androidx.exifinterface.media.ExifInterface(exifStream)
+                                    val orientation = exif.getAttributeInt(
+                                        androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
+                                        androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL
+                                    )
+                                    val degrees = when (orientation) {
+                                        androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                                        androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                                        androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                                        else -> 0f
+                                    }
+                                    if (degrees != 0f) {
+                                        val matrix = android.graphics.Matrix()
+                                        matrix.postRotate(degrees)
+                                        rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+                                    }
+                                }
+                            } catch (_: Exception) {}
+                            val scaled = Bitmap.createScaledBitmap(rotated, 320, 320, false)
                             val baos = java.io.ByteArrayOutputStream()
                             scaled.compress(Bitmap.CompressFormat.JPEG, 70, baos)
                             base64Image = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
