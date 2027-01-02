@@ -24,6 +24,11 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+    <!-- Fase 2o: leer galería de imágenes en API 33+ (Android 13+). Sin esta declaración,
+         permissionLauncher.launch(READ_MEDIA_IMAGES) devuelve denied silenciosamente
+         (no muestra diálogo) → usuario nunca puede conceder → GalleryPickerPanel muestra
+         "Se necesita permiso para ver tus fotos". Verificado en Cubot Android 16. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
         <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />

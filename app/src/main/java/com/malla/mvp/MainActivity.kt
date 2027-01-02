@@ -742,6 +742,12 @@ class MainActivity : FragmentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             requiredPermissions.add(Manifest.permission.NEARBY_WIFI_DEVICES)
             requiredPermissions.add(Manifest.permission.POST_NOTIFICATIONS)
+            // Fase 2o: leer galería de imágenes en API 33+ (Android 13+).
+            // Declarado en manifest. NO se agrega a hasRequiredPermissions() porque
+            // el permiso es opcional: si el usuario lo deniega, la app sigue funcionando
+            // (mensajería, llamadas) y solo la galería queda inaccesible.
+            // La GalleryPickerPanel maneja on-demand request con su propio launcher.
+            requiredPermissions.add(Manifest.permission.READ_MEDIA_IMAGES)
         }
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
             requiredPermissions.add(Manifest.permission.READ_EXTERNAL_STORAGE)

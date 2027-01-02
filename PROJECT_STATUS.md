@@ -3990,3 +3990,8 @@ Fix doble conexión GATT desde mismo cliente. Causa: BleTransport auto-connect +
 Fix: BleTransport auto-connect deshabilitado (connectGatt comentado en discoveryJob). BleTransport = GATT server puro (recibe). BleManager = único cliente on-demand (envía). Sin doble conexión.
 Archivo: BleTransport.kt (discoveryJob collect). Efecto: Xiaomi server procesa writes de Cubot. Sin cambios en BleManager ni en MessageReceiver.
 Verificación: :app:assembleDebug BUILD SUCCESSFUL. Pendiente prueba en device.
+
+── CIERRE FASE 2o — 2027-01-02 ──
+Fix Cubot Android 16 sin acceso a galería. Root cause: AndroidManifest no declaraba READ_MEDIA_IMAGES (necesario en API 33+). GalleryPickerPanel.launch(READ_MEDIA_IMAGES) devolvía denied silenciosamente sin mostrar diálogo (permiso no declarado) → hasPermission siempre false → UI 'Se necesita permiso para ver tus fotos'. Usuario concedió todos los permisos que la app pidió, pero READ_MEDIA_IMAGES nunca se pidió porque no estaba en manifest.
+Fix (2 cambios): (1) AndroidManifest.xml: agregar <uses-permission android:name='android.permission.READ_MEDIA_IMAGES'/>; (2) MainActivity.requestPermissions(): agregar READ_MEDIA_IMAGES al bloque SDK_INT >= TIRAMISU (para que se incluya en el batch inicial). NO se agrega a hasRequiredPermissions() — el permiso es opcional, si se deniega la app sigue funcionando y GalleryPickerPanel tiene su propio launcher on-demand.
+Archivos: AndroidManifest.xml, MainActivity.kt. Verificación: :app:assembleDebug BUILD SUCCESSFUL. Pendiente prueba en Cubot.
