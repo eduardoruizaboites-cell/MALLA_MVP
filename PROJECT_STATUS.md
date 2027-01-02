@@ -3984,3 +3984,9 @@ Fix (2 cambios): (1) TransportManager.kt: agregar 4 puts al JSON BLE (put viewOn
 Compatibilidad: retro total. Sender viejo -> receiver nuevo: defaults. Sender nuevo -> receiver viejo: keys ignoradas. Solo nuevo->nuevo tiene view-once funcional.
 Pendiente: TCP (NetworkService pipe-delimited) tiene el mismo bug pero formato distinto — fix separado para mantener retrocompat del wire format.
 Verificación: :app:assembleDebug BUILD SUCCESSFUL. Pendiente prueba en device.
+
+── CIERRE FASE 2n — 2027-01-02 ──
+Fix doble conexión GATT desde mismo cliente. Causa: BleTransport auto-connect + BleManager establishGatt abrían DOS conexiones concurrentes al mismo server. Android 11 GATT server (Xiaomi) descarta silenciosamente writes de la segunda conexión. Evidencia: log Xiaomi 2027-01-02 sin 'Write Request recibido de CC:73' durante toda la sesión, mientras Cubot logueaba 'local_ok=true' en cada write (ACCEPT, bundle, mensajes).
+Fix: BleTransport auto-connect deshabilitado (connectGatt comentado en discoveryJob). BleTransport = GATT server puro (recibe). BleManager = único cliente on-demand (envía). Sin doble conexión.
+Archivo: BleTransport.kt (discoveryJob collect). Efecto: Xiaomi server procesa writes de Cubot. Sin cambios en BleManager ni en MessageReceiver.
+Verificación: :app:assembleDebug BUILD SUCCESSFUL. Pendiente prueba en device.

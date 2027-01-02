@@ -164,7 +164,19 @@ object BleTransport {
                         }
                     }
                     if (!connectedGatts.containsKey(device.address)) {
-                        connectGatt(device)
+                        // Fase 2n: auto-conexión GATT DESHABILITADA.
+                        // Causa raíz del bug de "doble conexión GATT": BleTransport
+                        // auto-conectaba a todo device en foundBluetoothDevices, y
+                        // BleManager abría su propia conexión paralela al enviar
+                        // (ACCEPT, mensajes, bundle_exchange). Evidencia logs 2027-01-02:
+                        // Cubot logueaba 'local_ok=true' en cada write a Xiaomi, pero
+                        // Xiaomi NUNCA vio 'Write Request recibido de CC:73' en toda
+                        // la sesión. Android 11 GATT server descarta writes de la
+                        // segunda conexión del mismo cliente.
+                        // BleTransport queda como GATT server puro (recibe).
+                        // BleManager maneja TODO cliente on-demand, sin doble conexión.
+                        DiagnosticsLogger.log(TAG, "Auto-conexión GATT omitida (2n): ${device.address}")
+                        // connectGatt(device)  // deshabilitado en Fase 2n
                     }
                 }
             }
